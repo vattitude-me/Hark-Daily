@@ -989,7 +989,7 @@ async function selectDate(date) {
   try {
     clearDeepLink();
     const { todayStr, yesterdayStr, todaySub, yesterdaySub } = getLocalDateInfo();
-    state.selectedDate = date;
+    state.selectedDate = date === todayStr ? null : date;
     let pack = await loadStoryPack(date);
     if (!pack && date === yesterdayStr && state.archiveDates?.length) {
       const fallbackPrev = state.archiveDates.find((d) => d < todayStr);
@@ -2583,7 +2583,7 @@ async function saveMenuChanges() {
   const edDiff = Boolean(pendingMenuEdition && pendingMenuEdition !== state.edition);
 
   if (dateDiff) {
-    state.selectedDate = pendingMenuDate;
+    state.selectedDate = pendingMenuDate === todayStr ? null : pendingMenuDate;
   }
 
   if (edDiff) {
@@ -3734,8 +3734,9 @@ async function start() {
   const { todayStr: today } = getLocalDateInfo();
   const urlParams = new URLSearchParams(window.location.search);
   const targetInfo = getTargetStoryInfo();
-  const targetDate = targetInfo.date || urlParams.get('date') || today;
-  state.selectedDate = targetDate;
+  const explicitDate = targetInfo.date || urlParams.get('date') || null;
+  const targetDate = explicitDate || today;
+  state.selectedDate = explicitDate;
 
   // 1. Instant optimistic paint from cached briefing (0 ms!)
   if (!state.briefing) {
@@ -4277,12 +4278,19 @@ async function checkAppUpdate(silent = true) {
 }
 
 function initAppLifecycle() {
+  const onAppForeground = () => {
+    checkAppUpdate(true);
+    if (!state.selectedDate && state.briefing?.date && state.briefing.date !== getLocalDateInfo().todayStr && !player.isPlaying) {
+      refreshBriefing().catch(() => {});
+    }
+  };
+
   // 1. Capacitor native app resume
   if (window.Capacitor?.Plugins?.App) {
     try {
       window.Capacitor.Plugins.App.addListener('appStateChange', (appState) => {
         if (appState?.isActive) {
-          checkAppUpdate(true);
+          onAppForeground();
         }
       });
     } catch {}
@@ -4291,7 +4299,7 @@ function initAppLifecycle() {
   // 2. Web visibilitychange (PWA & browser)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      checkAppUpdate(true);
+      onAppForeground();
     }
   });
 }
