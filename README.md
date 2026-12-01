@@ -12,7 +12,7 @@ No ads. No sign-up. Open it and press play.
 
 [![Web](https://img.shields.io/badge/Web-hark.vattitude.ca-2f6fed?style=flat-square)](https://hark.vattitude.ca)
 [![Android](https://img.shields.io/badge/Android-APK-1a9b5b?style=flat-square&logo=android&logoColor=white)](https://github.com/vattitude-me/Hark-Daily/releases)
-[![Changelog](https://img.shields.io/badge/Changelog-v1.0.25-orange?style=flat-square)](CHANGELOG.md)
+[![Changelog](https://img.shields.io/badge/Changelog-v1.0.26-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 

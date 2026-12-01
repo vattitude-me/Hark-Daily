@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.26] - 2026-12-01
+
+### Fixed
+- Fixed stale yesterday intro/story transcript text persisting over today's audio on optimistic cache hydration, pull-to-refresh, and overnight app resume (`web/js/player.js`, `web/js/app.js`).
+
+---
+
 ## [1.0.25] - 2026-11-17
 
 ### Added

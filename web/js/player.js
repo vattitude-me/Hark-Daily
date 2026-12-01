@@ -641,14 +641,27 @@ export class Player extends EventTarget {
     if (isSameBriefing && this.clips && this.clips.length) {
       // Re-align with current timeline position without tearing down playback or restarting at clip 0
       this.index = this.clipIndexAt(curPos);
+      const activeClip = this.clips[this.index];
+      if (!this.isPlaying && this.audio && activeClip?.url && this.audio.src !== activeClip.url) {
+        const seek = Math.max(0, curPos - (activeClip.start || 0));
+        this.loadClip(this.index, { seek, autoplay: false, forceReload: true });
+      }
       this.buildSegments();
       this.tick();
+      this.updateMediaSession();
       return;
     }
 
     this.current = null;
     this.index = 0;
     this._lastNativeSyncKey = null;
+    if (typeof document !== 'undefined') {
+      const transText = document.getElementById('transcriptText');
+      if (transText) {
+        delete transText.dataset.storyId;
+        transText._renderKey = null;
+      }
+    }
 
     if (this.audio) {
       this.audio.pause();
@@ -1396,8 +1409,10 @@ export class Player extends EventTarget {
       if (text) {
         transBox.classList.remove('hidden');
         const currentId = isIntroOrBanter ? (ch?.id || '') : (story?.id || ch?.id || '');
-        if (transText.dataset.storyId !== currentId) {
+        const renderKey = `${b.date || ''}|${b.mode || ''}|${b.edition || ''}|${currentId}|${ch?.start ?? ''}-${ch?.end ?? ''}|${text}`;
+        if (transText.dataset.storyId !== currentId || transText._renderKey !== renderKey) {
           transText.dataset.storyId = currentId;
+          transText._renderKey = renderKey;
           transBody.scrollTop = 0;
 
           const dialogueTurns = parseDialogueTurns(text);
