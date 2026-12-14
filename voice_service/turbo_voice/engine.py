@@ -15,6 +15,7 @@ with temperature, top_p and the silence we insert ourselves.
 """
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import re
@@ -292,6 +293,7 @@ class TurboVoice:
                         repetition_penalty=repetition_penalty,
                     )
         raw = wav.detach().cpu().numpy().squeeze(0).astype(np.float32)
+        del wav
         adjusted = _adjust_pace(raw, pace, SAMPLE_RATE)
         return _clean_audio_segment(adjusted, SAMPLE_RATE)
 
@@ -342,8 +344,13 @@ class TurboVoice:
         # Clean MPS GPU memory cache after rendering to prevent memory accumulation on Apple Silicon
         if self.device == "mps":
             try:
+                gc.collect()
                 import torch
-                torch.mps.empty_cache()
+                if hasattr(torch, "mps"):
+                    if hasattr(torch.mps, "synchronize"):
+                        torch.mps.synchronize()
+                    if hasattr(torch.mps, "empty_cache"):
+                        torch.mps.empty_cache()
             except Exception:
                 pass
 

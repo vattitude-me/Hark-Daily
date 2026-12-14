@@ -128,7 +128,7 @@ async def synthesise(
     base: str,
     text: str,
     voice: str,
-    attempts: int = 3,
+    attempts: int = 5,
     *,
     pace: float | None = None,
     temperature: float | None = None,
@@ -150,7 +150,7 @@ async def synthesise(
         if value is not None:
             payload[param] = value
 
-    delay = 5
+    delay = 3
     last: Exception | None = None
     down = False
     for attempt in range(1, attempts + 1):
@@ -167,7 +167,7 @@ async def synthesise(
         if attempt < attempts:
             log.warning("voice service not answering (%s); retrying in %ds", last.__class__.__name__, delay)
             await asyncio.sleep(delay)
-            delay *= 3
+            delay = min(delay * 2, 15)
     if down:
         raise VoiceServiceDown(f"voice service unavailable after {attempts} attempts: {last}")
     raise last  # type: ignore[misc]

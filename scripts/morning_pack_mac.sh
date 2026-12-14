@@ -56,37 +56,104 @@ export VOICE_TOP_P="0.96"
 export VOICE_REPETITION_PENALTY="1.15"
 export VOICE_EXAGGERATION="0.50"
 export VOICE_CFG_WEIGHT="0.33"
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO="${PYTORCH_MPS_HIGH_WATERMARK_RATIO:-0.6}"
+export PYTORCH_MPS_LOW_WATERMARK_RATIO="${PYTORCH_MPS_LOW_WATERMARK_RATIO:-0.4}"
+VOICE_MAX_REQUESTS="${VOICE_MAX_REQUESTS:-60}"
 
-# Start the local voice service using Apple Silicon MPS
-log "Starting local Chatterbox (standard non-Turbo) voice service on Apple Silicon MPS..."
-cd "$ROOT/voice_service"
-.venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8090 > "$SERVICE_LOG" 2>&1 &
-VOICE_PID=$!
+MANAGED_VOICE=0
+VOICE_PID=""
+VOICE_STOP_FILE=""
+VOICE_CHILD_PID_FILE=""
+WAKE_SCHEDULED=0
 
 cleanup() {
-  log "Shutting down local voice service (PID: $VOICE_PID)..."
-  kill "$VOICE_PID" 2>/dev/null || true
-  wait "$VOICE_PID" 2>/dev/null || true
-  log "Voice service stopped."
+  local exit_code=$?
+  trap - EXIT INT TERM
+
+  # Guarantee tomorrow's 04:58 hardware wake is scheduled even on failure (lid-shut safety)
+  if [ "$WAKE_SCHEDULED" -eq 0 ] && [ -x "$ROOT/scripts/schedule_wake.sh" ]; then
+    WAKE_SCHEDULED=1
+    "$ROOT/scripts/schedule_wake.sh" morning 2>&1 | tee -a "$LOG_FILE" || true
+  fi
+
+  if [ "$MANAGED_VOICE" -eq 1 ]; then
+    log "Shutting down local voice service (PID: $VOICE_PID)..."
+    if [ -n "$VOICE_STOP_FILE" ]; then
+      : > "$VOICE_STOP_FILE" 2>/dev/null || true
+    fi
+    local child_pid=""
+    if [ -n "$VOICE_CHILD_PID_FILE" ] && [ -f "$VOICE_CHILD_PID_FILE" ]; then
+      child_pid="$(cat "$VOICE_CHILD_PID_FILE" 2>/dev/null || true)"
+    fi
+    if [ -n "$child_pid" ]; then
+      kill "$child_pid" 2>/dev/null || true
+      local i=0
+      while [ "$i" -lt 10 ] && kill -0 "$child_pid" 2>/dev/null; do
+        sleep 0.5
+        i=$((i + 1))
+      done
+      if kill -0 "$child_pid" 2>/dev/null; then
+        kill -9 "$child_pid" 2>/dev/null || true
+      fi
+    fi
+    if [ -n "$VOICE_PID" ]; then
+      pkill -P "$VOICE_PID" 2>/dev/null || true
+      kill "$VOICE_PID" 2>/dev/null || true
+      wait "$VOICE_PID" 2>/dev/null || true
+    fi
+    rm -f "$VOICE_STOP_FILE" "$VOICE_CHILD_PID_FILE" 2>/dev/null || true
+    log "Voice service stopped."
+  fi
+
+  exit "$exit_code"
 }
 trap cleanup EXIT INT TERM
 
-# Wait for local voice service to report healthy
-log "Waiting for local voice service at http://127.0.0.1:8090/health..."
-HEALTHY=0
-for i in $(seq 1 60); do
-  if curl -s --connect-timeout 2 http://127.0.0.1:8090/health | grep -q '"device"'; then
-    HEALTHY=1
-    log "✓ Local voice service is online and ready (took ${i}s)!"
-    break
-  fi
-  sleep 1
-done
+# Reuse an already-running healthy voice service untouched; otherwise launch supervised MPS uvicorn
+if curl -sf --connect-timeout 1 http://127.0.0.1:8090/health | grep -q '"device"'; then
+  log "✓ Existing local voice service at http://127.0.0.1:8090 is healthy; reusing untouched."
+else
+  MANAGED_VOICE=1
+  : > "$SERVICE_LOG"
+  VOICE_STOP_FILE="$(mktemp "${TMPDIR:-/tmp}/hark_voice_stop.XXXXXX")" && rm -f "$VOICE_STOP_FILE"
+  VOICE_CHILD_PID_FILE="$(mktemp "${TMPDIR:-/tmp}/hark_voice_pid.XXXXXX")"
 
-if [ "$HEALTHY" -ne 1 ]; then
-  log "ERROR: Local voice service failed to report healthy within 60s."
-  tail -n 30 "$SERVICE_LOG" >> "$LOG_FILE"
-  exit 1
+  log "Starting local Chatterbox (standard non-Turbo) voice service on Apple Silicon MPS (max ${VOICE_MAX_REQUESTS} reqs/worker)..."
+  cd "$ROOT/voice_service"
+  (
+    while [ ! -f "$VOICE_STOP_FILE" ]; do
+      .venv/bin/uvicorn api.app:app \
+        --host 127.0.0.1 \
+        --port 8090 \
+        --limit-max-requests "$VOICE_MAX_REQUESTS" \
+        --timeout-graceful-shutdown 120 \
+        >> "$SERVICE_LOG" 2>&1 &
+      UVICORN_PID=$!
+      echo "$UVICORN_PID" > "$VOICE_CHILD_PID_FILE"
+      wait "$UVICORN_PID" || true
+      [ -f "$VOICE_STOP_FILE" ] && break
+      sleep 1
+    done
+  ) &
+  VOICE_PID=$!
+
+  # Wait for local voice service to report healthy
+  log "Waiting for local voice service at http://127.0.0.1:8090/health..."
+  HEALTHY=0
+  for i in $(seq 1 60); do
+    if curl -s --connect-timeout 2 http://127.0.0.1:8090/health | grep -q '"device"'; then
+      HEALTHY=1
+      log "✓ Local voice service is online and ready (took ${i}s)!"
+      break
+    fi
+    sleep 1
+  done
+
+  if [ "$HEALTHY" -ne 1 ]; then
+    log "ERROR: Local voice service failed to report healthy within 60s."
+    tail -n 30 "$SERVICE_LOG" >> "$LOG_FILE"
+    exit 1
+  fi
 fi
 
 # Run the storypack generation pipeline (voicing stories & podcast on M3 Pro, pushing to Supabase)
@@ -100,6 +167,7 @@ log "✓ Morning Edition successfully published to Supabase!"
 
 # Option B Relay: Queue tomorrow's morning edition wake event (04:58) - Evening batch paused
 if [ -x "$ROOT/scripts/schedule_wake.sh" ]; then
+  WAKE_SCHEDULED=1
   "$ROOT/scripts/schedule_wake.sh" morning 2>&1 | tee -a "$LOG_FILE" || true
 fi
 
