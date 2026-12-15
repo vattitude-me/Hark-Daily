@@ -41,32 +41,44 @@ export VOICE_PACE="0.90"
 export VOICE_TEMPERATURE="0.78"
 export VOICE_EXAGGERATION="0.50"
 export VOICE_CFG_WEIGHT="0.33"
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO="${PYTORCH_MPS_HIGH_WATERMARK_RATIO:-0.6}"
+export PYTORCH_MPS_LOW_WATERMARK_RATIO="${PYTORCH_MPS_LOW_WATERMARK_RATIO:-0.4}"
 
-log "Starting local Chatterbox (standard non-Turbo) voice service (Apple Silicon MPS)..."
-cd "$ROOT/voice_service"
-.venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8090 > "$SERVICE_LOG" 2>&1 &
-VOICE_PID=$!
+MANAGED_VOICE=0
+VOICE_PID=""
 
 cleanup() {
-  log "Shutting down local voice service (PID: $VOICE_PID)..."
-  kill "$VOICE_PID" 2>/dev/null || true
-  wait "$VOICE_PID" 2>/dev/null || true
+  if [ "$MANAGED_VOICE" -eq 1 ] && [ -n "$VOICE_PID" ]; then
+    log "Shutting down local voice service (PID: $VOICE_PID)..."
+    kill "$VOICE_PID" 2>/dev/null || true
+    wait "$VOICE_PID" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT INT TERM
 
-HEALTHY=0
-for i in $(seq 1 120); do
-  if curl -s --connect-timeout 2 http://127.0.0.1:8090/health | grep -q '"device"'; then
-    HEALTHY=1
-    log "Local voice service ready (${i}s)"
-    break
+if curl -sf --connect-timeout 1 http://127.0.0.1:8090/health | grep -q '"device"'; then
+  log "Existing local voice service at http://127.0.0.1:8090 is healthy; reusing untouched."
+else
+  MANAGED_VOICE=1
+  log "Starting local Chatterbox (standard non-Turbo) voice service (Apple Silicon MPS)..."
+  cd "$ROOT/voice_service"
+  .venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8090 > "$SERVICE_LOG" 2>&1 &
+  VOICE_PID=$!
+
+  HEALTHY=0
+  for i in $(seq 1 120); do
+    if curl -s --connect-timeout 2 http://127.0.0.1:8090/health | grep -q '"device"'; then
+      HEALTHY=1
+      log "Local voice service ready (${i}s)"
+      break
+    fi
+    sleep 1
+  done
+  if [ "$HEALTHY" -ne 1 ]; then
+    log "ERROR: local voice service did not become healthy."
+    tail -n 30 "$SERVICE_LOG" >> "$LOG_FILE"
+    exit 1
   fi
-  sleep 1
-done
-if [ "$HEALTHY" -ne 1 ]; then
-  log "ERROR: local voice service did not become healthy."
-  tail -n 30 "$SERVICE_LOG" >> "$LOG_FILE"
-  exit 1
 fi
 
 cd "$ROOT"

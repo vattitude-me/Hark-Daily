@@ -308,3 +308,36 @@ def test_check_public_url_allows_nat64_public_and_blocks_private(monkeypatch):
         monkeypatch.setattr(fetcher.socket, "getaddrinfo", lambda host, port, a=private_ip: fake_getaddrinfo(a))
         with pytest.raises(fetcher.FetchError, match="private network"):
             fetcher.check_public_url("https://example.com/feed", allow_private=False)
+
+
+def test_synthesise_recovers_after_transient_recycle_error(monkeypatch):
+    import asyncio
+
+    attempts_seen = 0
+    delays: list[float] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal attempts_seen
+        attempts_seen += 1
+        if attempts_seen == 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=req)
+        if attempts_seen == 2:
+            raise httpx.ConnectError("refused", request=req)
+        return httpx.Response(200, content=b"mp3-bytes", headers={"X-Duration": "4.2"})
+
+    async def fake_sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    monkeypatch.setattr(storypack.asyncio, "sleep", fake_sleep)
+
+    async def run():
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await storypack.synthesise(
+                client, "http://voice.local:8090", "hello", "matthew_reference"
+            )
+
+    audio, duration = asyncio.run(run())
+    assert audio == b"mp3-bytes"
+    assert duration == 4.2
+    assert delays == [3, 6]

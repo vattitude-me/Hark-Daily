@@ -188,15 +188,26 @@ def _fail(exc: Exception) -> HTTPException:
 
 
 def _cleanup_memory() -> None:
-    """Free unused PyTorch allocator memory and run garbage collection to prevent MPS memory leaks during long runs."""
+    """Release Python tensor references first, then sync and empty GPU allocator caches."""
+    gc.collect()
     try:
-        if hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
-            torch.mps.empty_cache()
+        if (
+            hasattr(torch, "backends")
+            and hasattr(torch.backends, "mps")
+            and torch.backends.mps.is_available()
+            and hasattr(torch, "mps")
+        ):
+            if hasattr(torch.mps, "synchronize"):
+                torch.mps.synchronize()
+            if hasattr(torch.mps, "empty_cache"):
+                torch.mps.empty_cache()
         elif hasattr(torch, "cuda") and torch.cuda.is_available():
-            torch.cuda.empty_cache()
+            if hasattr(torch.cuda, "synchronize"):
+                torch.cuda.synchronize()
+            if hasattr(torch.cuda, "empty_cache"):
+                torch.cuda.empty_cache()
     except Exception:
         pass
-    gc.collect()
 
 
 # --------------------------------------------------------------------- models
@@ -303,6 +314,8 @@ def news_sample(req: SampleRequest) -> dict:
         raise
     except Exception as exc:  # noqa: BLE001
         raise _fail(exc) from exc
+    finally:
+        _cleanup_memory()
 
     warnings = [f"Unknown tag [{t}] will be read aloud" for t in tags(text)]
     return {
