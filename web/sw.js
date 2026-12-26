@@ -2,18 +2,19 @@
 // serving cached modules beside a fresh index.html ran old and new code together. Fonts, icons and
 // shell audio rarely change and stay cache-first. Supabase (data, audio) and CDN requests are
 // cross-origin and go straight to the network.
-const CACHE = 'hark-daily-v123';
+const CACHE = 'hark-daily-v124';
 // On a weak link, fall back to the cached copy rather than hold the boot for a slow download.
 const NETWORK_WAIT_MS = 1500;
 const SHELL = [
-  '/', '/404.html', '/config.js', '/css/styles.css', '/css/legal.css', '/manifest.webmanifest', '/audio/gap.mp3',
+  '/', '/404.html', '/config.js', '/css/styles.css', '/css/legal.css', '/manifest.webmanifest',
+  '/audio/gap.mp3', '/audio/sting-open.mp3', '/audio/sting-section.mp3', '/audio/sting-close.mp3',
   '/fonts/plus-jakarta-sans.woff2', '/fonts/space-grotesk.woff2',
   '/icons/icon.svg', '/icons/logo-transparent.png', '/icons/icon-96.png', '/icons/icon-192.png', '/icons/icon-512.png',
   '/icons/covers/sports.svg', '/icons/covers/tech.svg', '/icons/covers/markets.svg',
   '/icons/covers/politics.svg', '/icons/covers/entertainment.svg', '/icons/covers/science.svg',
   '/icons/covers/ai.svg', '/icons/covers/default.svg',
   '/js/vendor/supabase.min.js',
-  '/js/app.js', '/js/api.js', '/js/storypack.js', '/js/player.js', '/js/sheets.js', '/js/landing.js',
+  '/js/app.js', '/js/api.js', '/js/storypack.js', '/js/engagement.js', '/js/player.js', '/js/sheets.js', '/js/landing.js',
   '/js/design.js', '/js/network.js', '/js/audio-processor.js', '/js/pages/sources.js', '/js/pages/settings.js', '/js/pages/admin.js',
   '/sitemap.xml', '/robots.txt'
 ];

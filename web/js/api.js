@@ -571,6 +571,8 @@ export const api = {
         rows,
         notes: pack.voice_notes || pack.notes || [],
         podcastClips: pack.podcast_clips || [],
+        dailyPoll: pack.daily_poll || null,
+        pushTeaser: pack.push_teaser || null,
       };
     } catch {
       return null;
@@ -580,26 +582,18 @@ export const api = {
   async storyAudio(day) {
     const base = 'date,section,rank,voice,title,url,source';
     const rest = 'script,duration,audio_path';
-    try {
-      const res = await sb.from('story_audio')
-        .select(`${base},image,${rest},marks`).eq('date', day);
-      const rows = check(res);
-      if (rows && rows.length > 0) return rows;
-    } catch {
+    for (const cols of [
+      `${base},image,${rest},marks,deeper,story_format`,
+      `${base},image,${rest},marks`,
+      `${base},image,${rest}`,
+      `${base},${rest}`,
+    ]) {
       try {
-        const res = await sb.from('story_audio')
-          .select(`${base},image,${rest}`).eq('date', day);
+        const res = await sb.from('story_audio').select(cols).eq('date', day);
         const rows = check(res);
         if (rows && rows.length > 0) return rows;
       } catch {
-        try {
-          const res = await sb.from('story_audio')
-            .select(`${base},${rest}`).eq('date', day);
-          const rows = check(res);
-          if (rows && rows.length > 0) return rows;
-        } catch {
-          // Fall back to storage CDN
-        }
+        // Retry with fewer optional columns if migration not applied yet
       }
     }
     const pack = await publicPack(day);
@@ -608,14 +602,61 @@ export const api = {
     if (day && packDate && packDate !== day) return [];
     return pack.story_audio || pack.rows || [];
   },
-  async storyDates() {
+  async dailyPoll(day, edition = 'ca') {
+    try {
+      const rows = check(await sb.from('daily_polls')
+        .select('date,edition,question,options,story_section,story_rank,push_teaser')
+        .eq('date', day).eq('edition', edition).limit(1));
+      return rows && rows[0] ? rows[0] : null;
+    } catch {
+      return null;
+    }
+  },
+  async dailyPollResults(day, edition = 'ca') {
+    try {
+      const { data, error } = await sb.rpc('get_daily_poll_results', {
+        p_date: day,
+        p_edition: edition,
+      });
+      if (error || !data) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  },
+  async voteDailyPoll(day, edition = 'ca', voterHash, optionIdx) {
+    try {
+      const { data, error } = await sb.rpc('vote_daily_poll', {
+        p_date: day,
+        p_edition: edition,
+        p_voter_hash: voterHash,
+        p_option_idx: Number(optionIdx),
+      });
+      if (error || !data) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  },
+  async storyDates(edition = null) {
+    try {
+      const bucket = Math.floor(Date.now() / 60000);
+      const res = await fetch(`${SUPABASE_URL}/storage/v1/object/public/briefings/showcase/dates.json?t=${bucket}`);
+      if (res.ok) {
+        const data = await res.json();
+        const list = (edition && data?.by_edition?.[edition]) || data?.dates;
+        if (Array.isArray(list) && list.length) return list;
+      }
+    } catch {
+      // Fall back to PostgREST
+    }
     try {
       const rows = check(await sb.from('story_audio').select('date').order('date', { ascending: false }).limit(120));
       if (rows && rows.length > 0) return [...new Set(rows.map((r) => r.date))];
     } catch {
       // Fall back
     }
-    const latest = await this.latestStoryDate();
+    const latest = await this.latestStoryDate(edition);
     return latest ? [latest] : [];
   },
   /** The day's greeting and section intros (see app/storypack.py). */

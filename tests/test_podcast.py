@@ -205,8 +205,8 @@ def test_publishes_pieces_and_ready_marker(cfg, voice):
     store = FakeStore()
     rows = run(podcast.build_podcast(_cfg(cfg), store, SCRIPTS, day="2026-10-27", base="http://v"))
     keys = {r["clip_key"] for r in store.tables["podcast_clips"]}
-    assert podcast.READY_KEY in keys and "pod_open_1" in keys and "pod_tease_ai" in keys
-    assert len(rows) == len(podcast.plan_pieces(SCRIPTS, include_teasers=True))
+    assert podcast.READY_KEY in keys and "pod_open_1" in keys and "pod_tease_ai" in keys and "pod_closer_special" in keys
+    assert len(rows) == len(podcast.plan_pieces(SCRIPTS, include_teasers=True, include_specials=True, day="2026-10-27"))
     # Both hosts speak, each with their own voice, and the audio is stored.
     assert {v for v, _ in voice} == {"matthew_reference", "kelly_reference"}
     assert all(r["audio_path"] in store.objects for r in rows)

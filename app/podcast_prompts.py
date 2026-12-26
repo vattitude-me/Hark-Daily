@@ -59,6 +59,10 @@ Return ONLY JSON of this shape:
 {{{{"open": [turns, ...{{open_n}} variants],
   "open_ca": turns, "open_us": turns, "open_in": turns,
   "close": [turns, ...{{close_n}} variants],
+  "closer_special": turns,
+  "weekend_rewind_ca": turns, "weekend_rewind_us": turns, "weekend_rewind_in": turns,
+  "daily_polls": {{{{"ca": {{{{"question": "...", "options": ["...", "...", "..."], "story_section": "top", "story_rank": 1}}}}, "us": ..., "in": ...}}}},
+  "push_teasers": {{{{"ca": "...", "us": "...", "in": "..."}}}},
   "tease": {{{{"<section>": turns}}}}, "bridge": {{{{"<section>": turns}}}}}}}}
 where turns is a list of {{{{"speaker": "a" or "b", "text": "..."}}}}.
 
@@ -101,6 +105,11 @@ SEGMENT RULES (MODELED ON PREMIER DAILY NEWS PODCASTS LIKE NPR "UP FIRST", NYT "
   * bridge["sports"] / bridge["sports_us"] / bridge["sports_in"]: Transition INTO Sports & Athletics (e.g. "Over in sports...", "Turning to the sports world..."). NEVER introduce headlines, economics, or science.
   * bridge["top"] / bridge["top_us"] / bridge["top_in"]: Transition INTO Top Stories (e.g. "Starting with the day's lead stories..."). NEVER introduce markets.
 - close (<= {{w_close}} words, 2 to 3 turns): End cleanly and warmly like premier daily podcasts (NPR "Up First", NYT "The Daily", WSJ "The Journal"): a crisp wrap without mentioning any weekday, date, "today", or "tomorrow", a quick call to follow the show for the next brief, and a warm host sign-off including "Hark Daily".
+- closer_special (<= 95 words, 2 to 4 turns, optional when `closer_special` is present in payload): A crisp signature mini-segment tailored to `closer_special.kind` (`watch_week` = 3 crisp things to watch ahead; `quick_take` = connecting two dots across the lead stories; `stat_of_day` = one standout number from the headlines framed as a quick reveal; `wildcard` = one uplifting or quirky bright-spot story; `weekend_rewind` = tying the biggest recurring threads together).
+- weekend_rewind_ca / weekend_rewind_us / weekend_rewind_in (<= 140 words, 4 to 6 turns, optional when `week_highlights` is present in payload): A warm recap weaving together the edition's biggest multi-day storylines.
+- daily_polls (optional): For each edition present (`ca`, `us`, `in`), emit one crisp listener question tied to its lead or debate story, plus exactly 3 short answer options (2 to 5 words each), `story_section`, and `story_rank`.
+- push_teasers (optional): For each edition present (`ca`, `us`, `in`), emit one curiosity-driven push notification line (12 to 16 words, zero banned clichés, zero weekdays/dates).
+- POLL CONTINUITY: If `yesterdays_poll_result` is provided for an edition in the payload, weave that community vote result naturally into that edition's `open_ca` / `open_us` / `open_in` (say "in our recent listener poll" or "in the last listener poll" — never say "yesterday").
 - ANTI-REPETITION: Any example lines in this prompt are for tone only. Never reuse their wording or structure. If yesterday's opening is provided in the user payload, make today's clearly different."""
 
 
@@ -161,6 +170,11 @@ Return ONLY valid JSON mapping each `story_id` to its object:
 {{{{
   "<story_id>": {{{{
     "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from that story's facts",
+    "deeper": [
+      {{{{"label": "Why it matters", "text": "12-22 words grounded strictly in the facts"}}}},
+      {{{{"label": "The catch", "text": "12-22 words grounded strictly in the facts"}}}},
+      {{{{"label": "What's next", "text": "12-22 words grounded strictly in the facts"}}}}
+    ],
     "turns": [
       {{{{"speaker": "a", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}}}},
       {{{{"speaker": "b", "purpose": "takeaway", "fact_refs": ["F2"], "text": "..."}}}}
@@ -206,6 +220,15 @@ STORY_FORMATS: dict[str, str] = {
     "lead_takeaway": (
         "FORMAT 9 (Lead & Bottom Line): Exactly 2 turns total. First host lays out who did what and the key context (20-40 words); "
         "second host delivers the plainspoken bottom line or real-world stake (15-25 words)."
+    ),
+    "deep_dive": (
+        "FORMAT 10 (Signature Deep Dive): 5 to 6 crisp turns total (150 to 210 words, still under 20 words per sentence and under 35 words per turn). "
+        "Walk the listener through what happened, why the stakes are bigger than the headline, the counter-argument or catch, and what changes next."
+    ),
+    "pushback_debate": (
+        "FORMAT 11 (Push-Back Debate): 4 to 5 lively turns total (110 to 160 words). "
+        "{a} and {b} take genuinely different, fact-grounded perspectives on the tradeoff or controversy ('Wait, I'd push back on that...', 'Sure, except...'). "
+        "Stay respectful, crisp, and grounded in the facts."
     ),
 }
 STORY_FORMAT_KEYS: tuple[str, ...] = tuple(STORY_FORMATS.keys())
@@ -273,6 +296,46 @@ BRIDGE_TEMPLATES: dict[str, list[Turn]] = {
     "light": [(1, "Okay, lighter note with {s}.")],
     "energetic": [(1, "Over in {s}.")],
     "curious": [(1, "Speaking of big questions, here's {s}.")],
+}
+CLOSER_SPECIAL_TEMPLATES: dict[str, list[Turn]] = {
+    "watch_week": [
+        (0, "Before we wrap, here is one quick look at what to watch ahead."),
+        (1, "Keep an eye on follow-through around {h}, plus any fresh market or policy signals."),
+        (0, "We will stay on those threads so you do not have to chase every alert."),
+    ],
+    "quick_take": [
+        (1, "Quick step back before we go: notice how these stories keep pulling on the same thread."),
+        (0, "From {h} to the broader economy, the big decisions right now are all about timing and trust."),
+    ],
+    "stat_of_day": [
+        (0, "Quick number check before we sign off."),
+        (1, "Keep watching the figures around {h}. That is where the real shift shows up first."),
+    ],
+    "wildcard": [
+        (1, "One bright spot to leave you with before we go."),
+        (0, "Beyond the heavy headlines, {h} is a good reminder that plenty of smart, surprising work is still happening."),
+    ],
+    "weekend_rewind": [
+        (0, "Zooming out for the big picture before we wrap."),
+        (1, "If you only remember one thread from the past few days, keep tracking {h}."),
+    ],
+}
+WEEKEND_REWIND_TEMPLATES: dict[str, list[Turn]] = {
+    "ca": [
+        (0, "Quick weekend rewind for Canada: pulling together the biggest storylines from the past few days."),
+        (1, "Leading the pack is {h}, which stayed front and center across policy and business coverage."),
+        (0, "We will be right back with fresh developments as the new cycle picks up."),
+    ],
+    "us": [
+        (0, "Quick weekend rewind for the U.S.: tying together the biggest threads from the past few days."),
+        (1, "Start with {h}, alongside the broader shifts driving national headlines."),
+        (0, "More updates ahead as the next news cycle kicks off."),
+    ],
+    "in": [
+        (0, "Quick weekend rewind for India: looking back at the storylines that stood out most."),
+        (1, "At the center of it all is {h}, with ripples across policy, markets, and daily life."),
+        (0, "We will keep tracking what comes next."),
+    ],
 }
 
 

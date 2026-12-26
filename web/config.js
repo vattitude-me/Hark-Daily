@@ -25,12 +25,16 @@ export function isPreprodHost(hostname = '') {
 export function resolveSupabaseConfig({
   hostname = typeof window !== 'undefined' ? window.location?.hostname : '',
   env = typeof process !== 'undefined' ? process.env : {},
+  search = typeof window !== 'undefined' ? (window.location?.search || '') : '',
 } = {}) {
   const envUrl = env?.SUPABASE_URL?.trim();
   const envKey = (env?.SUPABASE_ANON_KEY || env?.SUPABASE_PUBLISHABLE_KEY)?.trim();
   if (envUrl && envKey) {
     const cleanUrl = envUrl.replace(/\/+$/, '');
     return { url: cleanUrl, publishableKey: envKey, isPreprod: cleanUrl !== PROD_SUPABASE.url };
+  }
+  if (search && /(?:^|[?&])env=prod(?:&|$)/i.test(String(search))) {
+    return { ...PROD_SUPABASE, isPreprod: false };
   }
   const usePreprod = env?.VERCEL_ENV === 'preview'
     || env?.VERCEL_ENV === 'development'
@@ -55,4 +59,4 @@ export const GOOGLE_CLIENT_ID = (typeof window !== 'undefined' && (window.__GOOG
   || '345556028045-h61lt911l04gttt66ludkvsqr90cg9b0.apps.googleusercontent.com';
 
 // Release version displayed in drawer and settings
-export const APP_VERSION = 'v1.0.28';
+export const APP_VERSION = 'v1.0.29';

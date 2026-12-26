@@ -85,7 +85,7 @@
   <link rel="preconnect" href="https://oohbmeffdncyzujmeqcz.supabase.co" crossorigin>
   <link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="modulepreload" href="/js/app.js?v=112">
+  <link rel="modulepreload" href="/js/app.js?v=113">
   <link rel="modulepreload" href="/js/api.js">
   <link rel="modulepreload" href="/js/player.js">
   <link rel="modulepreload" href="/js/storypack.js">
@@ -434,6 +434,11 @@
               <span id="playerCoverBadgeText">AI Duo · Vatzy &amp; Mina</span>
             </div>
             <div class="clean-cover-actions">
+              <button class="clean-cover-share-btn clean-cover-action-btn" type="button" id="cleanBookmarkBtn" aria-label="Save story" aria-pressed="false" title="Save story for later">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+                </svg>
+              </button>
               <button class="clean-cover-share-btn clean-cover-action-btn" type="button" id="cleanReportBtn" aria-label="Report article or audio issue" title="Report issue with this story">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
@@ -453,6 +458,7 @@
           <div class="clean-meta-row">
             <div class="clean-meta-left">
               <span class="clean-cat-pill" id="cleanCatBadge">TOP STORIES</span>
+              <span class="clean-format-badge hidden" id="cleanFormatBadge">DEEP DIVE</span>
               <span class="clean-source-title" id="cleanSourceTitle">Hark Daily</span>
               <a class="clean-source-link" id="cleanSourceLink" target="_blank" rel="noopener noreferrer" aria-label="Read original coverage">
                 <span id="cleanSourceLinkName">Read article</span>
@@ -469,11 +475,28 @@
           <div class="clean-teleprompter" id="transcriptBody" tabindex="0" aria-label="Read along with speech">
             <p class="clean-sentences" id="transcriptText">Tap play to listen and read along.</p>
           </div>
+
+          <!-- Go Deeper native inline disclosure (pre-generated context bullets + featured daily poll) -->
+          <details class="clean-deeper-details" id="cleanDeeperDetails">
+            <summary class="clean-deeper-summary">
+              <svg class="clean-deeper-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              <span>Go deeper</span>
+            </summary>
+            <div class="clean-deeper-body">
+              <ul class="clean-deeper-list" id="cleanDeeperList"></ul>
+              <div class="clean-poll-card hidden" id="cleanInlinePoll"></div>
+            </div>
+          </details>
         </div>
       </div>
 
-      <!-- Stationed Bottom Dock: Waveform flanked by Restart & Speed above Controls (Fixed, non-swiping) -->
+      <!-- Stationed Bottom Dock: Duration pills, Waveform flanked by Restart & Speed above Controls -->
       <div class="clean-card-bottom-dock">
+        <div class="clean-length-bar" id="cleanLengthBar" role="radiogroup" aria-label="Briefing length">
+          <button type="button" class="clean-length-pill" role="radio" aria-checked="false" data-length="short">3 min</button>
+          <button type="button" class="clean-length-pill" role="radio" aria-checked="false" data-length="medium">8 min</button>
+          <button type="button" class="clean-length-pill active" role="radio" aria-checked="true" data-length="full">Full</button>
+        </div>
         <div class="clean-scrubber-row" id="cleanScrubberRow">
           <button class="clean-scrubber-btn" id="cleanRestartBtn" type="button" aria-label="Restart episode from start" title="Restart episode from start">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -511,7 +534,11 @@
             <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14l11-7z" fill="#FFFFFF"/><path d="M18.5 5v14" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/></svg>
           </button>
         </div>
-        <div class="clean-generated-period" id="cleanGeneratedPeriod" aria-live="polite">Generated Today</div>
+        <div class="clean-meta-footer">
+          <div class="clean-generated-period" id="cleanGeneratedPeriod" aria-live="polite">Generated Today</div>
+          <span class="clean-streak-badge hidden" id="cleanStreakBadge" aria-live="polite"></span>
+          <button type="button" class="clean-catchup-pill hidden" id="cleanCatchUpPill">Catch up · 2 min</button>
+        </div>
       </div>
     </div>
 
@@ -662,7 +689,7 @@
               <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
             </div>
             <div class="clean-drawer-version-row">
-              <div class="clean-drawer-version" id="cleanDrawerVersion">Hark Daily v1.0.28</div>
+              <div class="clean-drawer-version" id="cleanDrawerVersion">Hark Daily v1.0.29</div>
               <button class="clean-drawer-version-btn" id="cleanDrawerVersionBtn" type="button" aria-label="Check for app updates" title="Check for app updates">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-1.19"/></svg>
                 <span>Check for update</span>
@@ -693,18 +720,39 @@
           </button>
         </div>
 
-        <!-- 2-Column Grid of Topics from Mock -->
-        <div class="clean-topic-grid" id="cleanTopicGrid">
-          <!-- Populated dynamically with star, globe, map pin, chart, tech, sports icons -->
+        <!-- 3-Tab Switcher: Today / Saved / Catch-Up -->
+        <div class="clean-sheet-tabs" id="allStoriesTabs" role="tablist" aria-label="Story views">
+          <button type="button" class="clean-sheet-tab active" role="tab" aria-selected="true" data-sheet-tab="today">Today</button>
+          <button type="button" class="clean-sheet-tab" role="tab" aria-selected="false" data-sheet-tab="saved">Saved <span class="clean-sheet-tab-count" id="savedStoriesCount">0</span></button>
+          <button type="button" class="clean-sheet-tab" role="tab" aria-selected="false" data-sheet-tab="catchup">Catch-Up</button>
         </div>
 
-        <!-- Searchable All Stories List -->
-        <div class="clean-stories-search-wrap">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          <input type="search" id="cleanStoriesSearch" class="clean-stories-search-input" placeholder="Search stories in this brief…" autocomplete="off">
+        <div id="allStoriesTodayPane">
+          <!-- 2-Column Grid of Topics from Mock -->
+          <div class="clean-topic-grid" id="cleanTopicGrid">
+            <!-- Populated dynamically with star, globe, map pin, chart, tech, sports icons -->
+          </div>
+          <div class="clean-skip-hint hidden" id="cleanSkipHint" role="status"></div>
+
+          <!-- Searchable All Stories List -->
+          <div class="clean-stories-search-wrap">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+            <input type="search" id="cleanStoriesSearch" class="clean-stories-search-input" placeholder="Search stories in this brief…" autocomplete="off">
+          </div>
+          <div class="clean-stories-list" id="cleanStoriesList">
+            <!-- Story chapters -->
+          </div>
         </div>
-        <div class="clean-stories-list" id="cleanStoriesList">
-          <!-- Story chapters -->
+
+        <div id="allStoriesSavedPane" class="hidden">
+          <div class="clean-saved-list" id="cleanSavedList"></div>
+        </div>
+
+        <div id="allStoriesCatchUpPane" class="hidden">
+          <div class="clean-catchup-panel">
+            <p class="clean-catchup-copy">Missed a few days? Play the #1 headline from each recent briefing in one quick 2-minute catch-up.</p>
+            <button type="button" class="btn btn-primary clean-catchup-start-btn" id="startCatchUpBtn">Play 2-Min Catch-Up</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1308,9 +1356,37 @@
     </div>
   </div>
 
+  <!-- Episode Complete / Caught-Up Dialog (native modal <dialog>, no role="dialog" or aria-modal) -->
+  <dialog class="caught-up-dialog" id="caughtUpDialog" closedby="any" aria-labelledby="caughtUpTitle">
+    <div class="caught-up-head">
+      <h1 id="caughtUpTitle" class="caught-up-title">You're caught up</h1>
+      <form method="dialog">
+        <button class="clean-glass-circle sm" value="close" aria-label="Close summary">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+        </button>
+      </form>
+    </div>
+    <p class="caught-up-sub" id="caughtUpSub">Nice work finishing today's briefing.</p>
+
+    <div class="clean-poll-card" id="caughtUpPollCard"></div>
+
+    <details class="speed-check-details" id="speedCheckDetails">
+      <summary class="speed-check-summary">
+        <svg class="clean-deeper-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+        <span>3-Question Speed Check</span>
+      </summary>
+      <div class="speed-check-body" id="speedCheckBody"></div>
+    </details>
+
+    <div class="caught-up-actions">
+      <button type="button" class="btn btn-primary" id="caughtUpShareBtn">Share episode</button>
+      <button type="button" class="btn btn-ghost" id="caughtUpReplayBtn">Replay from start</button>
+    </div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/js/vendor/supabase.min.js"></script>
-  <script type="module" src="/js/app.js?v=112"></script>
+  <script type="module" src="/js/app.js?v=113"></script>
 </body>
 </html>

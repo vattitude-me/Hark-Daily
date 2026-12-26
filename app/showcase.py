@@ -133,8 +133,11 @@ def _podcast_clips_for_edition(all_podcast: list[dict], edition: str, edition_se
     out: list[dict] = []
     for clip in all_podcast:
         key = str(clip.get("clip_key") or "")
-        if key == "podcast_ready" or key.startswith("pod_close_"):
+        if key == "podcast_ready" or key == "pod_closer_special" or key.startswith("pod_close_"):
             out.append(clip)
+        elif key.startswith("pod_weekend_rewind_"):
+            if key == f"pod_weekend_rewind_{edition}":
+                out.append(clip)
         elif key.startswith(regional_open) and (len(key) == len(regional_open) or key[len(regional_open)] == "_"):
             out.append(clip)
         elif key.startswith("pod_open_"):
@@ -158,18 +161,25 @@ def edition_pack_payload(
     all_rows: list[dict],
     all_notes: list[dict],
     all_podcast: list[dict],
+    daily_poll: dict | None = None,
+    push_teaser: str | None = None,
 ) -> dict:
     """Build a compact single-edition CDN manifest containing only that edition's rows."""
     sec_set = set(topics.EDITION_SECTIONS.get(edition, []))
     ed_rows = [r for r in all_rows if r.get("section") in sec_set]
     ed_podcast = _podcast_clips_for_edition(all_podcast, edition, sec_set)
-    return {
+    payload = {
         "date": day,
         "edition": edition,
         "story_audio": ed_rows,
         "voice_notes": all_notes,
         "podcast_clips": ed_podcast,
     }
+    if daily_poll:
+        payload["daily_poll"] = daily_poll
+    if push_teaser:
+        payload["push_teaser"] = push_teaser
+    return payload
 
 
 async def publish_showcase(
@@ -180,6 +190,8 @@ async def publish_showcase(
     voice: str | None = None,
     sections: tuple[str, ...] = SHOWCASE_SECTIONS,
     per_section: int = SHOWCASE_PER_SECTION,
+    engagement_meta: dict | None = None,
+    rows_meta: dict[tuple[str, int, str], dict] | None = None,
 ) -> dict:
     """Publish the public sample and compact per-edition CDN manifests for fast boot."""
     day, voice, payload = _load_showcase_data(cfg, store, day, voice, sections, per_section)
@@ -205,6 +217,36 @@ async def publish_showcase(
             filtered_podcast = [p for p in all_podcast if p.get("hosts") in allowed_hosts]
             if filtered_podcast:
                 all_podcast = filtered_podcast
+        if rows_meta:
+            merged_rows = []
+            for r in all_rows:
+                extra = rows_meta.get((r.get("section", ""), int(r.get("rank") or 0), r.get("voice", "")))
+                if extra:
+                    updated = dict(r)
+                    for k, v in extra.items():
+                        if v and not updated.get(k):
+                            updated[k] = v
+                    merged_rows.append(updated)
+                else:
+                    merged_rows.append(r)
+            all_rows = merged_rows
+        polls_by_ed = dict((engagement_meta or {}).get("daily_polls") or {})
+        teasers_by_ed = dict((engagement_meta or {}).get("push_teasers") or {})
+        if not polls_by_ed or not teasers_by_ed:
+            try:
+                for p in store.select("daily_polls", {"date": f"eq.{day}"}):
+                    ed = str(p.get("edition") or "")
+                    if ed and ed not in polls_by_ed and p.get("question") and p.get("options"):
+                        polls_by_ed[ed] = {
+                            "question": p["question"],
+                            "options": p["options"],
+                            "story_section": p.get("story_section"),
+                            "story_rank": p.get("story_rank"),
+                        }
+                    if ed and ed not in teasers_by_ed and p.get("push_teaser"):
+                        teasers_by_ed[ed] = p["push_teaser"]
+            except Exception:
+                pass
         if all_rows:
             pack_body = json.dumps(
                 {"date": day, "story_audio": all_rows, "voice_notes": all_notes, "podcast_clips": all_podcast},
@@ -216,6 +258,7 @@ async def publish_showcase(
             for ed in topics.EDITION_SECTIONS:
                 ed_payload = edition_pack_payload(
                     day=day, edition=ed, all_rows=all_rows, all_notes=all_notes, all_podcast=all_podcast,
+                    daily_poll=polls_by_ed.get(ed), push_teaser=teasers_by_ed.get(ed),
                 )
                 if ed_payload["story_audio"]:
                     ed_body = json.dumps(ed_payload, ensure_ascii=False, separators=(",", ":")).encode()

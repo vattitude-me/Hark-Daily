@@ -468,3 +468,117 @@ $$;
 revoke all on function public.delete_user_account() from public, anon;
 grant execute on function public.delete_user_account() to authenticated;
 
+-- ------------------------------------------ engagement waves 1-3 migrations
+-- Optional per-story metadata: "Go Deeper" 3-bullet context and assigned dialogue format.
+alter table public.story_audio add column if not exists deeper jsonb;
+alter table public.story_audio add column if not exists story_format text;
+
+-- One community poll + curiosity push teaser per edition per day.
+create table if not exists public.daily_polls (
+  date          date     not null,
+  edition       text     not null check (edition in ('ca', 'us', 'in')),
+  question      text     not null check (char_length(question) <= 300),
+  options       jsonb    not null,
+  story_section text,
+  story_rank    smallint,
+  push_teaser   text     check (push_teaser is null or char_length(push_teaser) <= 300),
+  created_at    timestamptz not null default now(),
+  primary key (date, edition)
+);
+alter table public.daily_polls enable row level security;
+drop policy if exists "read daily polls" on public.daily_polls;
+create policy "read daily polls" on public.daily_polls for select to anon, authenticated using (true);
+revoke all on public.daily_polls from anon, authenticated;
+grant select on public.daily_polls to anon, authenticated;
+
+-- Individual anonymous votes; never exposed directly to clients.
+create table if not exists public.poll_votes (
+  poll_date   date     not null,
+  edition     text     not null check (edition in ('ca', 'us', 'in')),
+  voter_hash  text     not null check (char_length(voter_hash) between 8 and 128),
+  option_idx  smallint not null check (option_idx between 0 and 5),
+  created_at  timestamptz not null default now(),
+  primary key (poll_date, edition, voter_hash)
+);
+alter table public.poll_votes enable row level security;
+revoke all on public.poll_votes from anon, authenticated;
+
+create or replace function public.get_daily_poll_results(p_date date, p_edition text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_opts_len int;
+  v_totals   jsonb;
+  v_total    int;
+begin
+  select jsonb_array_length(options) into v_opts_len
+  from public.daily_polls
+  where date = p_date and edition = p_edition;
+
+  if v_opts_len is null or v_opts_len <= 0 then
+    return jsonb_build_object('totals', '[]'::jsonb, 'total', 0);
+  end if;
+
+  select
+    coalesce(jsonb_agg(coalesce(cnt.c, 0) order by idx.i), '[]'::jsonb),
+    coalesce(sum(coalesce(cnt.c, 0)), 0)::int
+  into v_totals, v_total
+  from generate_series(0, v_opts_len - 1) as idx(i)
+  left join (
+    select option_idx, count(*)::int as c
+    from public.poll_votes
+    where poll_date = p_date and edition = p_edition
+    group by option_idx
+  ) as cnt on cnt.option_idx = idx.i;
+
+  return jsonb_build_object('totals', v_totals, 'total', v_total);
+end;
+$$;
+revoke all on function public.get_daily_poll_results(date, text) from public;
+grant execute on function public.get_daily_poll_results(date, text) to anon, authenticated;
+
+create or replace function public.vote_daily_poll(
+  p_date       date,
+  p_edition    text,
+  p_voter_hash text,
+  p_option_idx smallint
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_opts_len int;
+begin
+  if char_length(coalesce(p_voter_hash, '')) < 8 or char_length(p_voter_hash) > 128 then
+    raise exception 'Invalid voter token';
+  end if;
+
+  select jsonb_array_length(options) into v_opts_len
+  from public.daily_polls
+  where date = p_date and edition = p_edition;
+
+  if v_opts_len is null or v_opts_len <= 0 then
+    raise exception 'Poll not found';
+  end if;
+
+  if p_option_idx < 0 or p_option_idx >= v_opts_len then
+    raise exception 'Invalid option index';
+  end if;
+
+  insert into public.poll_votes (poll_date, edition, voter_hash, option_idx)
+  values (p_date, p_edition, p_voter_hash, p_option_idx)
+  on conflict (poll_date, edition, voter_hash)
+  do update set option_idx = excluded.option_idx, created_at = now();
+
+  return public.get_daily_poll_results(p_date, p_edition);
+end;
+$$;
+revoke all on function public.vote_daily_poll(date, text, text, smallint) from public;
+grant execute on function public.vote_daily_poll(date, text, text, smallint) to anon, authenticated;
+

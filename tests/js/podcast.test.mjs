@@ -12,6 +12,7 @@ const __readNet = () => __rfs(new URL('../../web/js/network.js', import.meta.url
 const dir = mkdtempSync(join(tmpdir(), 'storypack-'));
 
 writeFileSync(join(dir, 'network.js'), __readNet());
+writeFileSync(join(dir, 'engagement.js'), __rfs(new URL('../../web/js/engagement.js', import.meta.url)));
 const src = readFileSync(new URL('../../web/js/storypack.js', import.meta.url), 'utf8')
   .replace("'./api.js'", "'./api.mjs'").replace("'../config.js'", "'./config.mjs'");
 writeFileSync(join(dir, 'storypack.mjs'), src);

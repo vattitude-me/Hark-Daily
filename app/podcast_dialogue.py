@@ -109,12 +109,26 @@ def select_story_format(
     *,
     sober: bool = False,
     previous_format: str | None = None,
+    day: str | None = None,
 ) -> tuple[str, str]:
     """Deterministically pick a topic-aware story format so adjacent stories never repeat."""
+    base_sec = topics.base_section(section or "top")
+    if day and not sober and int(rank or 0) == 1:
+        try:
+            from datetime import date as _date
+
+            ordinal = _date.fromisoformat(str(day)).toordinal()
+        except ValueError:
+            ordinal = None
+        if ordinal is not None:
+            if base_sec == "top":
+                return "deep_dive", STORY_FORMATS["deep_dive"]
+            if (ordinal % 2 == 0 and base_sec == "markets") or (ordinal % 2 == 1 and base_sec == "ai"):
+                return "pushback_debate", STORY_FORMATS["pushback_debate"]
     if sober:
         pool = _TOPIC_FORMAT_POOLS["sober"]
     else:
-        pool = _TOPIC_FORMAT_POOLS.get(topics.base_section(section or "top"), STORY_FORMAT_KEYS)
+        pool = _TOPIC_FORMAT_POOLS.get(base_sec, STORY_FORMAT_KEYS)
     sec_offset = int(hashlib.sha1((section or "top").encode("utf-8")).hexdigest()[:6], 16)
     idx = (sec_offset + max(1, int(rank)) - 1) % len(pool)
     chosen = pool[idx]
@@ -171,6 +185,71 @@ class StoryDialogue:
     turns: list[DialogueTurn]
     writer: str = "built-in"
     story_format: str = "question_led"
+    deeper: list[dict[str, str]] = field(default_factory=list)
+
+
+def build_fallback_deeper(brief: dict) -> list[dict[str, str]]:
+    """Build 3 crisp, fact-grounded 'Go Deeper' bullets when LLM bullets are missing."""
+    facts = [str(f.get("fact") or "").strip() for f in (brief.get("facts") or []) if isinstance(f, dict) and f.get("fact")]
+    if not facts and brief.get("summary"):
+        facts = _split_sentences(str(brief["summary"]))
+    labels = ("Why it matters", "Key detail", "What's next")
+    out: list[dict[str, str]] = []
+    # Prefer body facts (F2+) before echoing the raw headline (F1)
+    ordered = facts[1:] + facts[:1] if len(facts) > 1 else facts
+    seen: set[str] = set()
+    for text in ordered:
+        clean_t = _clean(strip_tags(text))
+        if not clean_t or clean_t.lower() in seen:
+            continue
+        seen.add(clean_t.lower())
+        out.append({"label": labels[len(out)], "text": clean_t})
+        if len(out) >= 3:
+            break
+    if not out and brief.get("headline"):
+        out.append({"label": "Why it matters", "text": _clean(str(brief["headline"]))})
+    return out
+
+
+def validate_deeper(raw_deeper) -> list[dict[str, str]]:
+    """Validate optional LLM 'deeper' bullets: up to 3 clean {label, text} items."""
+    if not isinstance(raw_deeper, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in raw_deeper:
+        if not isinstance(item, dict):
+            continue
+        label = _clean(strip_tags(str(item.get("label") or ""))).strip(" :")[:32]
+        text = _clean(strip_tags(str(item.get("text") or "")))[:220]
+        if not label or not text or len(text.split()) < 4:
+            continue
+        if _BAD.search(text) or _PROFANITY_PATTERN.search(text):
+            continue
+        out.append({"label": label, "text": text})
+        if len(out) >= 3:
+            break
+    return out
+
+
+def _find_prior_coverage(headline: str, recent_headlines: list[dict] | None) -> dict | None:
+    """Return a recent prior story sharing >= 2 substantive topic terms with today's headline."""
+    if not headline or not recent_headlines:
+        return None
+    curr_norm = re.sub(r"[^a-z0-9 ]+", "", headline.lower()).strip()
+    best: tuple[int, dict] | None = None
+    for item in recent_headlines:
+        if not isinstance(item, dict):
+            continue
+        prior_title = _clean(str(item.get("title") or item.get("headline") or ""))
+        if not prior_title:
+            continue
+        prior_norm = re.sub(r"[^a-z0-9 ]+", "", prior_title.lower()).strip()
+        if not prior_norm or prior_norm == curr_norm:
+            continue
+        shared = _shared_topic_terms(prior_title, headline)
+        if len(shared) >= 2 and (best is None or len(shared) > best[0]):
+            best = (len(shared), {"title": prior_title, "date": str(item.get("date") or ""), "shared": shared})
+    return best[1] if best else None
 
 
 def _story_dialogue_obj(
@@ -180,7 +259,9 @@ def _story_dialogue_obj(
     summary: str | None = None,
     writer: str = "built-in",
     story_format: str = "question_led",
+    deeper: list[dict[str, str]] | None = None,
 ) -> StoryDialogue:
+    resolved_deeper = deeper if deeper else build_fallback_deeper(brief)
     return StoryDialogue(
         story_id=brief["story_id"],
         section=brief["section"],
@@ -189,6 +270,7 @@ def _story_dialogue_obj(
         turns=turns,
         writer=writer,
         story_format=story_format,
+        deeper=resolved_deeper,
     )
 
 
@@ -335,8 +417,18 @@ def validate_story_dialogue(
     fmt_key = str(story_brief.get("story_format") or "")
     is_solo = is_solo_format(fmt_key)
     solo_spk = solo_host_index(fmt_key, hosts) if is_solo else None
-    min_turns = (1 if is_solo else 2) if min_turns is None else min_turns
-    max_turns = (3 if is_solo else 7) if max_turns is None else max_turns
+    if min_turns is None:
+        if is_solo:
+            min_turns = 1
+        elif fmt_key == "deep_dive":
+            min_turns = 4
+        elif fmt_key == "pushback_debate":
+            min_turns = 3
+        else:
+            min_turns = 2
+    if max_turns is None:
+        max_turns = 3 if is_solo else (6 if fmt_key == "pushback_debate" else 7)
+    max_total_words = 240 if fmt_key == "deep_dive" else (185 if fmt_key == "pushback_debate" else 190)
 
     if isinstance(raw, str):
         raw = parse_story_dialogue_payload(raw, hosts)
@@ -413,7 +505,7 @@ def validate_story_dialogue(
     if is_solo:
         if not (18 <= total_words <= 120):
             return None
-    elif len({t.speaker for t in parsed}) < 2 or not (20 <= total_words <= 190):
+    elif len({t.speaker for t in parsed}) < 2 or not (20 <= total_words <= max_total_words):
         return None
     if not sober and total_tags > MAX_TAGS:
         return None
@@ -570,12 +662,18 @@ def _build_transition_instruction(brief: dict, prev_title: str, prev_lead: str, 
 
 
 def _dialogue_shape_instruction(fmt_key: str, hosts: tuple[str, str], lead_speaker: str, co_speaker: str) -> str:
+    deeper_block = """  "deeper": [
+    {{"label": "Why it matters", "text": "12-22 words grounded strictly in the facts"}},
+    {{"label": "The catch", "text": "12-22 words grounded strictly in the facts"}},
+    {{"label": "What's next", "text": "12-22 words grounded strictly in the facts"}}
+  ],"""
     if is_solo_format(fmt_key):
         idx = solo_host_index(fmt_key, hosts)
         letter = "a" if idx == 0 else "b"
         return f"""Return ONLY valid JSON of this exact shape (1 to 2 turns total by {hosts[idx]} ('{letter}'), 25 to 65 words total across all turns):
 {{
   "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from the facts",
+{deeper_block}
   "turns": [
     {{"speaker": "{letter}", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}},
     {{"speaker": "{letter}", "purpose": "takeaway", "fact_refs": ["F2"], "text": "..."}}
@@ -585,14 +683,41 @@ def _dialogue_shape_instruction(fmt_key: str, hosts: tuple[str, str], lead_speak
         return f"""Return ONLY valid JSON of this exact shape (EXACTLY 2 turns total: Turn 1 by '{lead_speaker}' (20-40 words), Turn 2 by '{co_speaker}' (15-25 words), 35 to 65 words total):
 {{
   "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from the facts",
+{deeper_block}
   "turns": [
     {{"speaker": "{lead_speaker}", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}},
     {{"speaker": "{co_speaker}", "purpose": "takeaway", "fact_refs": ["F2"], "text": "..."}}
   ]
 }}"""
+    if fmt_key == "deep_dive":
+        return f"""Return ONLY valid JSON of this exact shape (5 to 6 turns total, 150 to 210 words across all turns):
+{{
+  "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from the facts",
+{deeper_block}
+  "turns": [
+    {{"speaker": "{lead_speaker}", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}},
+    {{"speaker": "{co_speaker}", "purpose": "question", "fact_refs": ["F2"], "text": "..."}},
+    {{"speaker": "{lead_speaker}", "purpose": "context", "fact_refs": ["F2", "F3"], "text": "..."}},
+    {{"speaker": "{co_speaker}", "purpose": "implication", "fact_refs": ["F3"], "text": "..."}},
+    {{"speaker": "{lead_speaker}", "purpose": "takeaway", "fact_refs": ["F1", "F3"], "text": "..."}}
+  ]
+}}"""
+    if fmt_key == "pushback_debate":
+        return f"""Return ONLY valid JSON of this exact shape (4 to 5 turns total, 110 to 160 words across all turns):
+{{
+  "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from the facts",
+{deeper_block}
+  "turns": [
+    {{"speaker": "{lead_speaker}", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}},
+    {{"speaker": "{co_speaker}", "purpose": "reaction", "fact_refs": ["F2"], "text": "..."}},
+    {{"speaker": "{lead_speaker}", "purpose": "context", "fact_refs": ["F2", "F3"], "text": "..."}},
+    {{"speaker": "{co_speaker}", "purpose": "takeaway", "fact_refs": ["F3"], "text": "..."}}
+  ]
+}}"""
     return f"""Return ONLY valid JSON of this exact shape (2 to 5 turns total, 35 to 140 words across all turns):
 {{
   "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from the facts",
+{deeper_block}
   "turns": [
     {{"speaker": "{lead_speaker}", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}},
     {{"speaker": "{co_speaker}", "purpose": "reaction", "fact_refs": ["F2"], "text": "..."}},
@@ -610,15 +735,23 @@ def _prepare_story_context(
     previous_story: dict | None = None,
     previous_format: str | None = None,
     previous_dialogue: StoryDialogue | None = None,
+    day: str | None = None,
+    recent_headlines: list[dict] | None = None,
 ) -> dict:
     """Compute brief, format, transition, cache path, and prompt inputs for one story."""
     brief = build_story_brief(story)
     prev_title = _clean((previous_story or {}).get("title") or (previous_story or {}).get("headline") or "")
     prev_lead = _extract_prev_lead(previous_story, previous_dialogue)
-    fmt_key, fmt_desc = select_story_format(
-        brief["section"], brief["rank"], sober=brief["sober"], previous_format=previous_format
-    )
+    if day:
+        fmt_key, fmt_desc = select_story_format(
+            brief["section"], brief["rank"], sober=brief["sober"], previous_format=previous_format, day=day,
+        )
+    else:
+        fmt_key, fmt_desc = select_story_format(
+            brief["section"], brief["rank"], sober=brief["sober"], previous_format=previous_format,
+        )
     fmt_desc = fmt_desc.format(a=hosts[0], b=hosts[1])
+    prior_match = _find_prior_coverage(brief["headline"], recent_headlines)
     cache_path = _dialogue_cache_path(cfg, brief, hosts, fmt_key, prev_title=prev_title, prev_lead=prev_lead)
     if brief["sober"]:
         tag_instruction = (
@@ -645,11 +778,18 @@ def _prepare_story_context(
     shared_terms = _shared_topic_terms(prev_title, brief["headline"]) if prev_title else []
     brief.update(story_format=fmt_key, shared_prev_terms=shared_terms, prev_lead=prev_lead)
     transition_instruction = _build_transition_instruction(brief, prev_title, prev_lead, shared_terms)
+    if prior_match:
+        transition_instruction += (
+            f"\nMULTI-DAY CONTINUITY: This follows earlier Hark Daily coverage ('{prior_match['title'][:100]}'). "
+            "Acknowledge that continuity naturally (e.g. 'Following up on...', 'Another chapter in...') "
+            "without using temporal words like 'yesterday' or 'last night'."
+        )
     shape_instruction = _dialogue_shape_instruction(fmt_key, hosts, lead_speaker, co_speaker)
     user_payload = {
         "section": brief["section_title"], "rank": brief["rank"], "story_format": fmt_key,
         "tone": brief["tone"], "source": brief["source"], "headline": brief["headline"], "facts": brief["facts"],
         **({"previous_story_headline": prev_title[:120]} if prev_title else {}),
+        **({"prior_coverage_headline": prior_match["title"][:120]} if prior_match else {}),
     }
     return {
         "story": story,
@@ -667,6 +807,7 @@ def _prepare_story_context(
         "transition_instruction": transition_instruction,
         "shape_instruction": shape_instruction,
         "user_payload": user_payload,
+        "prior_match": prior_match,
     }
 
 
@@ -684,6 +825,7 @@ def _load_cached_dialogue(ctx: dict, hosts: tuple[str, str], *, force: bool) -> 
                 brief, turns, summary=_clean(cached.get("summary") or brief["summary"]),
                 writer=str(cached.get("writer") or "cached"),
                 story_format=str(cached.get("story_format") or ctx["fmt_key"]),
+                deeper=validate_deeper(cached.get("deeper")),
             )
     except Exception:
         pass
@@ -701,11 +843,14 @@ def generate_story_dialogue(
     previous_story: dict | None = None,
     previous_format: str | None = None,
     previous_dialogue: StoryDialogue | None = None,
+    day: str | None = None,
+    recent_headlines: list[dict] | None = None,
 ) -> StoryDialogue:
     """Write a grounded two-host conversation for one story using Antigravity -> Groq -> Local -> Gemini -> fallback."""
     ctx = _prepare_story_context(
         cfg, story, hosts,
         previous_story=previous_story, previous_format=previous_format, previous_dialogue=previous_dialogue,
+        day=day, recent_headlines=recent_headlines,
     )
     cached = _load_cached_dialogue(ctx, hosts, force=force)
     if cached is not None:
@@ -763,6 +908,7 @@ def generate_story_dialogue(
                     result = _story_dialogue_obj(
                         brief, turns, summary=_clean(data.get("summary") or brief["summary"]),
                         writer=model, story_format=fmt_key,
+                        deeper=validate_deeper(data.get("deeper")),
                     )
                     _write_dialogue_cache(ctx["cache_path"], result)
                     return result
@@ -815,6 +961,8 @@ def generate_section_dialogues(
     sleep=time.sleep,
     initial_previous_story: dict | None = None,
     batch_size: int = 5,
+    day: str | None = None,
+    recent_headlines: list[dict] | None = None,
 ) -> list[StoryDialogue]:
     """Generate dialogues for a section's stories in minimal batched LLM calls with per-story fallback."""
     if not stories:
@@ -832,6 +980,7 @@ def generate_section_dialogues(
         ctx = _prepare_story_context(
             cfg, story, hosts,
             previous_story=prev_story, previous_format=prev_fmt, previous_dialogue=prev_diag,
+            day=day, recent_headlines=recent_headlines,
         )
         contexts.append(ctx)
         cached = _load_cached_dialogue(ctx, hosts, force=force)
@@ -894,6 +1043,7 @@ def generate_section_dialogues(
                     "headline": b["headline"],
                     "facts": b["facts"],
                     **({"previous_story_headline": c["prev_title"][:120]} if c["prev_title"] else {}),
+                    **({"prior_coverage_headline": c["prior_match"]["title"][:120]} if c.get("prior_match") else {}),
                 })
 
             messages = [
@@ -945,6 +1095,7 @@ def generate_section_dialogues(
                     dlg = _story_dialogue_obj(
                         b, turns, summary=_clean(entry.get("summary") or b["summary"]),
                         writer=used_model, story_format=c["fmt_key"],
+                        deeper=validate_deeper(entry.get("deeper")),
                     )
                     _write_dialogue_cache(cache_path, dlg)
                     results[idx] = dlg
@@ -952,6 +1103,7 @@ def generate_section_dialogues(
                     results[idx] = generate_story_dialogue(
                         cfg, stories[idx], hosts, client=client, force=True, sleep=sleep,
                         previous_story=p_story, previous_format=p_fmt, previous_dialogue=p_diag,
+                        day=day, recent_headlines=recent_headlines,
                     )
     finally:
         if own:
@@ -967,6 +1119,7 @@ def _write_dialogue_cache(cache_path: Path | None, result: StoryDialogue) -> Non
         cache_path.write_text(json.dumps({
             "story_id": result.story_id, "section": result.section, "headline": result.headline,
             "summary": result.summary, "writer": result.writer, "story_format": result.story_format,
+            "deeper": result.deeper,
             "turns": [{"speaker": "a" if t.speaker == 0 else "b", "purpose": t.purpose,
                        "fact_refs": t.fact_refs, "text": t.text} for t in result.turns],
         }, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -50,6 +50,7 @@ from .podcast_prompts import (
     BRIDGE_TEMPLATES,
     CLOSE_TEMPLATES,
     CLOSE_VARIANTS,
+    CLOSER_SPECIAL_TEMPLATES,
     HOST_PERSONAS_BLOCK,
     OPEN_TEMPLATES,
     OPEN_TEMPLATES_CA,
@@ -62,6 +63,7 @@ from .podcast_prompts import (
     STORY_FORMATS,
     SYSTEM_PROMPT,
     TEASE_TEMPLATES,
+    WEEKEND_REWIND_TEMPLATES,
     _fill,
     _prompt,
     _tone_family,
@@ -142,8 +144,46 @@ def _clip_summary(raw: str, limit: int = 300) -> str:
     return cleaned
 
 
-def plan_pieces(scripts: list[dict], *, include_teasers: bool = False) -> list[Piece]:
-    """The pieces the day needs: variants of open/close plus a bridge (and optional tease) per section."""
+def day_closer_kind(day: str | None) -> tuple[str, str]:
+    """Map ISO date weekday to a rotating signature closing segment."""
+    if not day:
+        return "quick_take", "Connecting the Dots"
+    try:
+        from datetime import date as _date
+
+        wd = _date.fromisoformat(str(day)).weekday()
+    except ValueError:
+        return "quick_take", "Connecting the Dots"
+    return {
+        0: ("watch_week", "3 Things to Watch"),
+        1: ("quick_take", "Connecting the Dots"),
+        2: ("stat_of_day", "Number of the Day"),
+        3: ("quick_take", "Connecting the Dots"),
+        4: ("wildcard", "The Bright Spot"),
+        5: ("weekend_rewind", "Weekend Rewind"),
+        6: ("weekend_rewind", "Weekend Rewind"),
+    }.get(wd, ("quick_take", "Connecting the Dots"))
+
+
+def _is_weekend(day: str | None) -> bool:
+    if not day:
+        return False
+    try:
+        from datetime import date as _date
+
+        return _date.fromisoformat(str(day)).weekday() in (5, 6)
+    except ValueError:
+        return False
+
+
+def plan_pieces(
+    scripts: list[dict],
+    *,
+    include_teasers: bool = False,
+    include_specials: bool = False,
+    day: str | None = None,
+) -> list[Piece]:
+    """The pieces the day needs: variants of open/close plus a bridge (and optional tease/specials) per section."""
     pieces = [Piece(piece_key("open", i + 1), "open") for i in range(OPEN_VARIANTS)]
     top: dict[str, dict] = {}
     for s in scripts:
@@ -164,6 +204,28 @@ def plan_pieces(scripts: list[dict], *, include_teasers: bool = False) -> list[P
         if include_teasers:
             pieces.append(Piece(piece_key("tease", sec), "tease", sec, headline, summary))
         pieces.append(Piece(piece_key("bridge", sec), "bridge", sec, headline, summary))
+
+    if include_specials:
+        closer_kind, closer_label = day_closer_kind(day)
+        lead_story = top.get("top") or top.get("top_us") or top.get("top_in") or (scripts[0] if scripts else {})
+        pieces.append(Piece(
+            "pod_closer_special",
+            "closer_special",
+            "top",
+            _clean(lead_story.get("title", "") or closer_label),
+            f"{closer_kind}: {closer_label}",
+        ))
+        if _is_weekend(day):
+            for ed, sec_key in (("ca", "top"), ("us", "top_us"), ("in", "top_in")):
+                if sec_key in top:
+                    pieces.append(Piece(
+                        f"pod_weekend_rewind_{ed}",
+                        f"weekend_rewind_{ed}",
+                        sec_key,
+                        _clean(top[sec_key].get("title", "")),
+                        _clip_summary(top[sec_key].get("summary", "")),
+                    ))
+
     pieces += [Piece(piece_key("close", i + 1), "close") for i in range(CLOSE_VARIANTS)]
     return pieces
 
@@ -179,6 +241,12 @@ def template_piece(piece: Piece, hosts: tuple[str, str]) -> Written:
     elif piece.kind == "close":
         n = int(piece.key.rsplit("_", 1)[1]) - 1
         turns = CLOSE_TEMPLATES[n % len(CLOSE_TEMPLATES)]
+    elif piece.kind == "closer_special":
+        spec_kind = (piece.summary.split(":", 1)[0] if piece.summary else "quick_take").strip()
+        turns = CLOSER_SPECIAL_TEMPLATES.get(spec_kind, CLOSER_SPECIAL_TEMPLATES["quick_take"])
+    elif piece.kind.startswith("weekend_rewind_"):
+        ed = piece.kind.rsplit("_", 1)[1]
+        turns = WEEKEND_REWIND_TEMPLATES.get(ed, WEEKEND_REWIND_TEMPLATES["ca"])
     elif piece.kind == "tease":
         pool = TEASE_TEMPLATES[_tone_family(piece.section)]
         turns = pool[int(hashlib.sha1(piece.headline.encode()).hexdigest(), 16) % len(pool)]
@@ -187,11 +255,79 @@ def template_piece(piece: Piece, hosts: tuple[str, str]) -> Written:
     return Written(_fill(list(turns), hosts, piece))
 
 
+def build_fallback_poll(scripts: list[dict], edition: str = "ca") -> dict:
+    """Build a crisp 3-option listener poll tied to the edition's lead story."""
+    lead_sec = {"ca": "top", "us": "top_us", "in": "top_in"}.get(edition, "top")
+    candidates = [s for s in scripts if s.get("section") == lead_sec] or [s for s in scripts if topics.base_section(s.get("section")) == "top"] or scripts
+    lead = sorted(candidates, key=lambda s: int(s.get("rank") or 99))[0] if candidates else {}
+    title = clean_headline(_clean(lead.get("title") or "today's lead story"))
+    short = title if len(title) <= 82 else title[:79].rsplit(" ", 1)[0].rstrip(".,:;!?") + "..."
+    return {
+        "question": f"What's your take on: {short}?",
+        "options": ["Big deal", "Overblown", "Wait & see"],
+        "story_section": lead.get("section") or lead_sec,
+        "story_rank": int(lead.get("rank") or 1),
+    }
+
+
+def build_fallback_push_teaser(scripts: list[dict], edition: str = "ca") -> str:
+    """Build a punchy curiosity-driven push teaser from the edition's top headlines."""
+    ed_suffix = "" if edition == "ca" else f"_{edition}"
+    top_sec = f"top{ed_suffix}"
+    chosen: list[str] = []
+    for s in sorted(scripts, key=lambda x: (0 if x.get("section") == top_sec else 1 if x.get("section") in ("ai", f"markets{ed_suffix}", "markets") else 2, int(x.get("rank") or 99))):
+        t = clean_headline(_clean(s.get("title") or "")).rstrip(".")
+        if t and t not in chosen:
+            chosen.append(t if len(t) <= 58 else t[:55].rsplit(" ", 1)[0].rstrip(".,:;!?") + "...")
+        if len(chosen) >= 2:
+            break
+    if len(chosen) >= 2:
+        return f"{chosen[0]} — plus {chosen[1]}. Ready to listen."
+    if chosen:
+        return f"{chosen[0]}, plus the context behind today's top stories."
+    return "Today's top headlines are voiced and ready."
+
+
+def _validate_daily_polls(raw_polls, scripts: list[dict]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    if isinstance(raw_polls, dict):
+        for ed in ("ca", "us", "in"):
+            item = raw_polls.get(ed)
+            if not isinstance(item, dict):
+                continue
+            q = _clean(strip_tags(str(item.get("question") or "")))[:240]
+            opts = [_clean(strip_tags(str(o)))[:60] for o in (item.get("options") or []) if _clean(strip_tags(str(o)))]
+            if q and 2 <= len(opts) <= 4 and not _PROFANITY_PATTERN.search(q):
+                out[ed] = {
+                    "question": q,
+                    "options": opts[:3],
+                    "story_section": str(item.get("story_section") or ("top" if ed == "ca" else f"top_{ed}"))[:40],
+                    "story_rank": int(item.get("story_rank") or 1),
+                }
+    for ed in ("ca", "us", "in"):
+        if ed not in out:
+            out[ed] = build_fallback_poll(scripts, ed)
+    return out
+
+
+def _validate_push_teasers(raw_teasers, scripts: list[dict]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if isinstance(raw_teasers, dict):
+        for ed in ("ca", "us", "in"):
+            txt = _clean(strip_tags(str(raw_teasers.get(ed) or "")))[:240]
+            if txt and 4 <= len(txt.split()) <= 28 and not _PROFANITY_PATTERN.search(txt):
+                out[ed] = txt
+    for ed in ("ca", "us", "in"):
+        if ed not in out:
+            out[ed] = build_fallback_push_teaser(scripts, ed)
+    return out
+
+
 def _collect(data: dict, pieces: list[Piece], model: str,
              hosts: tuple[str, str] = ("Vatzy", "Mina")) -> dict[str, Written]:
     out: dict[str, Written] = {}
     for p in pieces:
-        if p.kind.startswith("open_"):
+        if p.kind.startswith("open_") or p.kind.startswith("weekend_rewind_") or p.kind == "closer_special":
             raw = data.get(p.kind)
             if isinstance(raw, list) and raw and isinstance(raw[0], list):
                 raw = raw[0]
@@ -214,14 +350,22 @@ def _collect(data: dict, pieces: list[Piece], model: str,
     return out
 
 
-def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
-           client: httpx.Client | None = None,
-           yesterdays_opening: str | None = None) -> tuple[dict[str, Written], list[str]]:
-    """One AI call for the whole day's banter pieces; falls back gracefully on any failure."""
+def _ask_ai_impl(
+    cfg,
+    pieces: list[Piece],
+    hosts: tuple[str, str],
+    day: str,
+    *,
+    client: httpx.Client | None = None,
+    yesterdays_opening: str | None = None,
+    yesterdays_poll_results: dict[str, str] | None = None,
+    week_highlights: dict[str, list[dict]] | None = None,
+) -> tuple[dict[str, Written], dict, list[str]]:
+    """One AI call for banter pieces plus daily polls, push teasers, and weekend highlights."""
     problems: list[str] = []
     models = llm.ai_provider_chain(cfg, bin_lookup=_agy_bin)
     if not models:
-        return {}, ["no AI key configured"]
+        return {}, {}, ["no AI key configured"]
 
     sections: dict[str, dict] = {}
     for p in pieces:
@@ -233,9 +377,11 @@ def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
                     "headline": p.headline,
                     "summary": p.summary,
                 }
+    closer_kind, closer_label = day_closer_kind(day)
     payload: dict = {
         "date": day,
         "sections": sections,
+        "closer_special": {"kind": closer_kind, "label": closer_label},
         "category_bridge_rules": (
             "CRITICAL CATEGORY ALIGNMENT: bridge[X] MUST strictly be the spoken transition ENTERING AND INTRODUCING section X. "
             "For example, bridge['science'] MUST introduce Science and NEVER mention sports. "
@@ -244,6 +390,10 @@ def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
     }
     if yesterdays_opening:
         payload["yesterdays_opening"] = yesterdays_opening
+    if yesterdays_poll_results:
+        payload["yesterdays_poll_result"] = yesterdays_poll_results
+    if week_highlights:
+        payload["week_highlights"] = week_highlights
 
     own = client is None
     client = client or httpx.Client(timeout=60)
@@ -256,8 +406,8 @@ def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
             try:
                 raw_text = llm.generate_chat_text(
                     client, model=model, url=url, token=token, provider=provider,
-                    messages=messages, temperature=0.75, max_tokens=3000,
-                    cli_timeout=60.0, bin_lookup=_agy_bin,
+                    messages=messages, temperature=0.75, max_tokens=3600,
+                    cli_timeout=65.0, bin_lookup=_agy_bin,
                 )
                 data = json.loads(raw_text)
                 if not isinstance(data, dict):
@@ -267,12 +417,58 @@ def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
                 log.warning("Podcast banter %s (%s) failed, trying next provider: %s",
                             provider, model, exc.__class__.__name__)
                 continue
-            return _collect(data, pieces, model, hosts), problems
+            extras = {
+                "raw_polls": data.get("daily_polls"),
+                "raw_teasers": data.get("push_teasers"),
+            }
+            return _collect(data, pieces, model, hosts), extras, problems
     finally:
         if own:
             client.close()
     log.warning("All %d podcast banter provider(s) failed (%d recorded problem(s))", len(models), len(problems))
-    return {}, problems
+    return {}, {}, problems
+
+
+def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
+           client: httpx.Client | None = None,
+           yesterdays_opening: str | None = None) -> tuple[dict[str, Written], list[str]]:
+    """One AI call for the whole day's banter pieces; falls back gracefully on any failure."""
+    written, _, problems = _ask_ai_impl(
+        cfg, pieces, hosts, day, client=client, yesterdays_opening=yesterdays_opening,
+    )
+    return written, problems
+
+
+def write_pieces_with_extras(
+    cfg,
+    pieces: list[Piece],
+    hosts: tuple[str, str],
+    day: str,
+    scripts: list[dict],
+    *,
+    client: httpx.Client | None = None,
+    yesterdays_opening: str | None = None,
+    yesterdays_poll_results: dict[str, str] | None = None,
+    week_highlights: dict[str, list[dict]] | None = None,
+) -> tuple[dict[str, Written], dict, list[str]]:
+    """Write every banter piece plus validated per-edition daily_polls and push_teasers."""
+    try:
+        written, raw_extras, problems = _ask_ai_impl(
+            cfg, pieces, hosts, day, client=client,
+            yesterdays_opening=yesterdays_opening,
+            yesterdays_poll_results=yesterdays_poll_results,
+            week_highlights=week_highlights,
+        )
+    except Exception as exc:  # noqa: BLE001 - banter must never take the pack down
+        written, raw_extras, problems = {}, {}, [f"AI stage crashed: {exc.__class__.__name__}: {exc}"[:200]]
+    for p in pieces:
+        if p.key not in written:
+            written[p.key] = template_piece(p, hosts)
+    extras = {
+        "daily_polls": _validate_daily_polls(raw_extras.get("raw_polls"), scripts),
+        "push_teasers": _validate_push_teasers(raw_extras.get("raw_teasers"), scripts),
+    }
+    return written, extras, problems
 
 
 def write_pieces(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
@@ -316,8 +512,90 @@ def fetch_yesterdays_opening(store, day: str, hosts_id: str) -> str | None:
         return None
 
 
+def fetch_yesterdays_poll_results(store, day: str) -> dict[str, str]:
+    """Fetch the most recent prior day's community poll winner per edition (best-effort)."""
+    out: dict[str, str] = {}
+    for ed in ("ca", "us", "in"):
+        try:
+            polls = store.select("daily_polls", {"date": f"lt.{day}", "edition": f"eq.{ed}"})
+            if not polls:
+                continue
+            latest = max(polls, key=lambda r: str(r.get("date") or ""))
+            p_date = str(latest.get("date") or "")
+            opts = latest.get("options") or []
+            if not p_date or not isinstance(opts, list) or not opts:
+                continue
+            votes = store.select("poll_votes", {"poll_date": f"eq.{p_date}", "edition": f"eq.{ed}"})
+            if not votes:
+                continue
+            counts = [0] * len(opts)
+            for v in votes:
+                idx = int(v.get("option_idx", -1))
+                if 0 <= idx < len(counts):
+                    counts[idx] += 1
+            total = sum(counts)
+            if total <= 0:
+                continue
+            best_idx = max(range(len(counts)), key=lambda i: counts[i])
+            pct = round((counts[best_idx] / total) * 100)
+            out[ed] = f"Question: '{latest.get('question', '')}' -> {pct} percent voted '{opts[best_idx]}' ({total} votes)."
+        except Exception:
+            continue
+    return out
+
+
+def fetch_week_highlights(store, day: str, lookback_days: int = 6) -> dict[str, list[dict]]:
+    """Fetch rank-1 lead headlines across recent days for Weekend Rewind specials."""
+    highlights: dict[str, list[dict]] = {}
+    try:
+        from datetime import date as _date, timedelta
+
+        cutoff = (_date.fromisoformat(str(day)) - timedelta(days=lookback_days)).isoformat()
+        rows = store.select("story_audio", {"date": f"lt.{day}"})
+        recent = [r for r in rows if str(r.get("date") or "") >= cutoff and int(r.get("rank") or 99) == 1]
+        for ed, sec in (("ca", "top"), ("us", "top_us"), ("in", "top_in")):
+            seen: set[str] = set()
+            items: list[dict] = []
+            for r in sorted((x for x in recent if x.get("section") == sec), key=lambda x: str(x.get("date") or ""), reverse=True):
+                title = _clean(str(r.get("title") or ""))
+                if not title or title.lower() in seen:
+                    continue
+                seen.add(title.lower())
+                items.append({"date": str(r.get("date") or ""), "title": title})
+                if len(items) >= 4:
+                    break
+            if items:
+                highlights[ed] = items
+    except Exception:
+        return {}
+    return highlights
+
+
+def publish_daily_engagement_meta(store, day: str, daily_polls: dict[str, dict], push_teasers: dict[str, str]) -> None:
+    """Best-effort upsert of per-edition daily polls & curiosity push teasers."""
+    for ed in ("ca", "us", "in"):
+        poll = (daily_polls or {}).get(ed)
+        teaser = (push_teasers or {}).get(ed)
+        if not poll and not teaser:
+            continue
+        row = {
+            "date": day,
+            "edition": ed,
+            "question": (poll or {}).get("question") or "What's today's biggest story?",
+            "options": (poll or {}).get("options") or ["Big deal", "Overblown", "Wait & see"],
+            "story_section": (poll or {}).get("story_section") or ("top" if ed == "ca" else f"top_{ed}"),
+            "story_rank": int((poll or {}).get("story_rank") or 1),
+            "push_teaser": teaser or None,
+        }
+        try:
+            store.insert("daily_polls", row, on_conflict="date,edition")
+        except Exception as exc:
+            log.debug("Could not upsert daily_polls row (%s/%s): %s", day, ed, exc)
+
+
 async def build_podcast(cfg, store, scripts: list[dict], *, day: str, base: str,
-                        force: bool = False, client: httpx.Client | None = None) -> list[dict]:
+                        force: bool = False, client: httpx.Client | None = None,
+                        meta_out: dict | None = None) -> list[dict]:
     """Voice and publish the day's banter. Returns the published rows ([] when the mode is off)."""
     from . import storypack
 
@@ -330,11 +608,19 @@ async def build_podcast(cfg, store, scripts: list[dict], *, day: str, base: str,
     names = (storypack.voice_name(pair[0]).split()[0], storypack.voice_name(pair[1]).split()[0])
 
     yesterdays_opening = fetch_yesterdays_opening(store, day, hosts_id)
+    yesterdays_poll_results = fetch_yesterdays_poll_results(store, day)
+    week_highlights = fetch_week_highlights(store, day) if _is_weekend(day) else {}
     include_teasers = bool(getattr(cfg, "podcast_include_teasers", False))
-    pieces = plan_pieces(scripts, include_teasers=include_teasers)
-    written, problems = await asyncio.to_thread(
-        write_pieces, cfg, pieces, names, day, client=client, yesterdays_opening=yesterdays_opening
+    pieces = plan_pieces(scripts, include_teasers=include_teasers, include_specials=True, day=day)
+    written, extras, problems = await asyncio.to_thread(
+        write_pieces_with_extras, cfg, pieces, names, day, scripts,
+        client=client, yesterdays_opening=yesterdays_opening,
+        yesterdays_poll_results=yesterdays_poll_results,
+        week_highlights=week_highlights,
     )
+    if meta_out is not None:
+        meta_out.update(extras)
+    publish_daily_engagement_meta(store, day, extras.get("daily_polls") or {}, extras.get("push_teasers") or {})
     for problem in problems:
         log.warning("podcast writer: %s", problem)
 

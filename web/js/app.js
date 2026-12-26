@@ -6,9 +6,27 @@ import { WelcomeSheet, DeleteAccountSheet, enablePush, installMode, isIOS, isIns
 import { SourcesPage } from './pages/sources.js';
 import { SettingsPage } from './pages/settings.js';
 import { AdminPage } from './pages/admin.js';
-import { buildBriefing as buildPackBriefing, formatGeneratedPeriod, READY_KEY, storyKey, titlesMatch } from './storypack.js';
+import { buildBriefing as buildPackBriefing, buildCatchUpBriefing, formatGeneratedPeriod, READY_KEY, storyKey, titlesMatch } from './storypack.js';
 export { formatGeneratedPeriod };
 import { applyPhotoMode } from './design.js';
+import {
+  buildFallbackPoll,
+  buildSpeedCheckQuiz,
+  computeStreak,
+  dismissTopicSkipSuggestion,
+  getListenHistory,
+  getSavedStories,
+  getStoredPollVote,
+  getTopicSkipSuggestion,
+  getVoterHash,
+  isStorySaved,
+  mergeLocalVote,
+  missedDayCount,
+  recordListenDay,
+  recordTopicSkip,
+  resolveDeeperPoints,
+  toggleSavedStory,
+} from './engagement.js';
 
 import { FEATURES, APP_VERSION, GOOGLE_CLIENT_ID, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '../config.js';
 
@@ -48,8 +66,11 @@ const state = {
   reported: new Set(store.get('reported', [])),
   mode: 'podcast',
   edition: store.get('edition', defaultEdition()),
+  lengthPreset: store.get('length-preset', 'full'),
   selectedDate: null,
   packContext: null,
+  pollResultsCache: {},
+  allStoriesTab: 'today',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -713,6 +734,9 @@ function setBriefingMode(mode) {
       targetImage: targetInfo.image,
       targetScript: targetInfo.script,
       edition: state.edition,
+      lengthPreset: state.lengthPreset || 'full',
+      stings: true,
+      dailyPoll: state.packContext?.dailyPoll || null,
     });
     if (briefing) {
       briefing.fresh = fresh;
@@ -1909,11 +1933,13 @@ async function loadStoryPack(day) {
     let rows;
     let notes;
     let podcastClips;
+    let dailyPoll = null;
     if (fastPack && fastPack.rows?.length) {
       ({ settings } = await settingsPromise);
       rows = fastPack.rows;
       notes = fastPack.notes || [];
       podcastClips = podcastOn() ? (fastPack.podcastClips || []) : [];
+      dailyPoll = fastPack.dailyPoll || null;
     } else {
       // Fall back to parallel PostgREST queries when CDN pack is missing or stale.
       [{ settings }, rows, notes, podcastClips] = await Promise.all([
@@ -1922,6 +1948,9 @@ async function loadStoryPack(day) {
         api.voiceNotes(targetDay),
         podcastOn() ? api.podcastClips(targetDay).catch(() => []) : Promise.resolve([])
       ]);
+      if (typeof api.dailyPoll === 'function') {
+        dailyPoll = await api.dailyPoll(targetDay, targetEd).catch(() => null);
+      }
     }
 
     let date = targetDay;
@@ -1980,6 +2009,9 @@ async function loadStoryPack(day) {
       targetImage: targetInfo.image,
       targetScript: targetInfo.script,
       edition: state.edition,
+      lengthPreset: state.lengthPreset || 'full',
+      stings: true,
+      dailyPoll,
     });
     if (!briefing) return null;
     // A day is playable only once its narrator's clips and framing are all published. Without this
@@ -2001,7 +2033,7 @@ async function loadStoryPack(day) {
       }
     }
     briefing.fresh = date === today;
-    state.packContext = { rows: actualRows, settings, date, notes: actualNotes, fresh: briefing.fresh, podcastClips: actualPodcast };
+    state.packContext = { rows: actualRows, settings, date, notes: actualNotes, fresh: briefing.fresh, podcastClips: actualPodcast, dailyPoll };
     return briefing;
   } catch {
     return null;  // no pack that day, or the story_audio table isn't there yet
@@ -2157,6 +2189,9 @@ async function saveAll() {
         targetImage: targetInfo.image,
         targetScript: targetInfo.script,
         edition: state.edition,
+        lengthPreset: state.lengthPreset || 'full',
+        stings: true,
+        dailyPoll: state.packContext?.dailyPoll || null,
       });
       if (briefing) {
         briefing.fresh = fresh;
@@ -2771,7 +2806,408 @@ function filterAllStoriesList(q) {
 
 function openAllStoriesSheet() {
   renderAllStoriesSheet();
+  syncAllStoriesTabs(state.allStoriesTab || 'today');
+  renderSavedStoriesList();
+  renderSkipHint();
   $('allStoriesSheet')?.classList.remove('hidden');
+}
+
+/* ------------------------------------------------------ engagement waves 1-3 */
+function _localStore() {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
+}
+
+function syncLengthPills() {
+  const cur = state.lengthPreset || 'full';
+  document.querySelectorAll('#cleanLengthBar .clean-length-pill').forEach((btn) => {
+    const on = btn.dataset.length === cur;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-checked', String(on));
+  });
+}
+
+function setLengthPreset(preset) {
+  const next = ['short', 'medium', 'full'].includes(preset) ? preset : 'full';
+  if (state.lengthPreset === next) return;
+  state.lengthPreset = next;
+  store.set('length-preset', next);
+  syncLengthPills();
+  if (!state.packContext) return;
+  const { rows, settings, date, notes, fresh, podcastClips, dailyPoll } = state.packContext;
+  const targetInfo = getTargetStoryInfo();
+  const briefing = buildPackBriefing(rows, settings, {
+    date,
+    voice: resolvePackVoice(rows, podcastClips, settings, targetInfo),
+    notes,
+    mode: activeMode(),
+    podcastClips,
+    targetStory: targetInfo.story,
+    targetTitle: targetInfo.title,
+    targetAudio: targetInfo.audio,
+    targetSource: targetInfo.source,
+    targetDur: targetInfo.dur,
+    targetHash: targetInfo.hash,
+    targetImage: targetInfo.image,
+    targetScript: targetInfo.script,
+    edition: state.edition,
+    lengthPreset: next,
+    stings: true,
+    dailyPoll: dailyPoll || null,
+  });
+  if (!briefing) return;
+  briefing.fresh = fresh;
+  const wasPlaying = player.isPlaying;
+  state.briefing = briefing;
+  displayBriefing();
+  if (wasPlaying) player.audio.play().catch(() => {});
+  const label = next === 'short' ? '3 min' : next === 'medium' ? '8 min' : 'Full';
+  toast(`${label} briefing ready (${briefing.stories.length} stories)`);
+}
+
+function renderStreakAndCatchUp() {
+  const ls = _localStore();
+  const today = new Date().toLocaleDateString('en-CA');
+  const info = computeStreak(getListenHistory(ls), today);
+  const badge = $('cleanStreakBadge');
+  if (badge) {
+    if (info.streak >= 1) {
+      badge.textContent = `${info.streak}-day streak`;
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+  const catchUpBtn = $('cleanCatchUpPill');
+  if (catchUpBtn) {
+    const gap = info.lastDate ? missedDayCount(info.lastDate, today) : 0;
+    catchUpBtn.classList.toggle('hidden', gap < 2);
+    if (gap >= 2) catchUpBtn.textContent = `Missed ${gap}d · 2-min catch-up`;
+  }
+  const savedCount = $('savedStoriesCount');
+  if (savedCount) savedCount.textContent = String(getSavedStories(ls).length);
+}
+
+function renderPollInto(container, poll, { date, edition } = {}) {
+  if (!container) return;
+  if (!poll || !Array.isArray(poll.options) || !poll.options.length) {
+    container.classList.add('hidden');
+    container.replaceChildren();
+    return;
+  }
+  const ls = _localStore();
+  const key = `${date || ''}:${edition || 'ca'}`;
+  const stored = getStoredPollVote(ls, date, edition);
+  const remote = state.pollResultsCache[key] || null;
+  const totals = (remote && Array.isArray(remote.totals) && remote.totals.length === poll.options.length)
+    ? remote.totals
+    : (stored?.totals || null);
+  const totalVotes = totals ? totals.reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+  const pickedIdx = stored ? stored.optionIdx : -1;
+
+  const optsWrap = h('div', { class: 'clean-poll-options' });
+  poll.options.forEach((optText, idx) => {
+    const count = totals ? (Number(totals[idx]) || 0) : 0;
+    const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+    const bar = h('span', { class: 'clean-poll-bar' });
+    if (pickedIdx >= 0 || totalVotes > 0) bar.style.setProperty('--pct', `${pct}%`);
+    const btn = h('button', {
+      type: 'button',
+      class: `clean-poll-opt${pickedIdx === idx ? ' is-picked' : ''}`,
+      'aria-pressed': String(pickedIdx === idx),
+      onclick: async (e) => {
+        e.stopPropagation();
+        const voterHash = getVoterHash(ls);
+        const optimistic = mergeLocalVote(ls, date, edition, poll, idx);
+        state.pollResultsCache[key] = optimistic;
+        renderPollInto(container, poll, { date, edition });
+        if (typeof api.voteDailyPoll === 'function' && date) {
+          const remoteRes = await api.voteDailyPoll(date, edition || 'ca', voterHash, idx);
+          if (remoteRes && Array.isArray(remoteRes.totals)) {
+            const synced = mergeLocalVote(ls, date, edition, poll, idx, remoteRes);
+            state.pollResultsCache[key] = synced;
+            renderPollInto(container, poll, { date, edition });
+          }
+        }
+        toast('Vote counted — check tomorrow’s opener!');
+      },
+    },
+      bar,
+      h('span', { class: 'clean-poll-label' }, String(optText)),
+      (pickedIdx >= 0 || totalVotes > 0) ? h('span', { class: 'clean-poll-pct' }, `${pct}%`) : null,
+    );
+    optsWrap.appendChild(btn);
+  });
+
+  const metaText = totalVotes > 0
+    ? `${totalVotes} vote${totalVotes === 1 ? '' : 's'} · Results woven into tomorrow’s opener`
+    : '1-tap anonymous poll · Results shared in tomorrow’s opener';
+  container.replaceChildren(
+    h('div', { class: 'clean-poll-kicker' }, 'Daily listener poll'),
+    h('p', { class: 'clean-poll-q' }, String(poll.question || '')),
+    optsWrap,
+    h('div', { class: 'clean-poll-meta' }, metaText),
+  );
+  container.classList.remove('hidden');
+}
+
+function getActivePoll() {
+  return state.briefing?.daily_poll || buildFallbackPoll(state.briefing);
+}
+
+let lastEngStoryKey = '';
+window.syncStoryEngagementUI = (story, ch, isIntroOrBanter) => {
+  const ls = _localStore();
+  const key = story?.key || story?.id || '';
+  const bmBtn = $('cleanBookmarkBtn');
+  if (bmBtn) {
+    const saved = Boolean(key && isStorySaved(ls, key));
+    bmBtn.classList.toggle('is-saved', saved);
+    bmBtn.setAttribute('aria-pressed', String(saved));
+    bmBtn.setAttribute('aria-label', saved ? 'Remove saved story' : 'Save story');
+    bmBtn.disabled = !story || Boolean(isIntroOrBanter);
+  }
+  const deeperWrap = $('cleanDeeperDetails');
+  const deeperList = $('cleanDeeperList');
+  if (deeperWrap && deeperList) {
+    deeperWrap.classList.toggle('hidden', !story || Boolean(isIntroOrBanter));
+    if (story && !isIntroOrBanter && lastEngStoryKey !== key) {
+      lastEngStoryKey = key;
+      const pts = resolveDeeperPoints(story);
+      deeperList.replaceChildren(...pts.map((pt) => h('li', {}, h('strong', {}, `${pt.label}:`), ` ${pt.text}`)));
+    }
+  }
+  const inlinePoll = $('cleanInlinePoll');
+  if (inlinePoll) {
+    const poll = getActivePoll();
+    const bStories = state.briefing?.stories || [];
+    const isFeatured = Boolean(story && !isIntroOrBanter && (
+      story.story_format === 'pushback_debate'
+      || (poll?.story_id && poll.story_id === story.id)
+      || (poll?.story_section && poll.story_section === story.section && Number(poll.story_rank || 1) === Number(story.rank || 1))
+      || (bStories.length && story === bStories[bStories.length - 1])
+    ));
+    if (isFeatured && poll) {
+      renderPollInto(inlinePoll, poll, { date: state.briefing?.date, edition: state.edition });
+    } else {
+      inlinePoll.classList.add('hidden');
+    }
+  }
+};
+
+window.onManualSkipStory = (story) => {
+  if (!story?.section) return;
+  recordTopicSkip(_localStore(), story.section);
+};
+
+function renderSkipHint() {
+  const hint = $('cleanSkipHint');
+  if (!hint) return;
+  const sug = getTopicSkipSuggestion(_localStore());
+  if (!sug) {
+    hint.classList.add('hidden');
+    hint.replaceChildren();
+    return;
+  }
+  hint.replaceChildren(
+    h('span', {}, `Skipped ${sug.label} ${sug.count}× — want fewer ${sug.label} stories in Sources?`),
+    h('button', {
+      type: 'button',
+      onclick: () => {
+        dismissTopicSkipSuggestion(_localStore(), sug.section);
+        hint.classList.add('hidden');
+      },
+    }, 'Dismiss'),
+  );
+  hint.classList.remove('hidden');
+}
+
+function syncAllStoriesTabs(tab) {
+  const next = ['today', 'saved', 'catchup'].includes(tab) ? tab : 'today';
+  state.allStoriesTab = next;
+  document.querySelectorAll('#allStoriesTabs .clean-sheet-tab').forEach((btn) => {
+    const on = btn.dataset.sheetTab === next;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+  $('allStoriesTodayPane')?.classList.toggle('hidden', next !== 'today');
+  $('allStoriesSavedPane')?.classList.toggle('hidden', next !== 'saved');
+  $('allStoriesCatchUpPane')?.classList.toggle('hidden', next !== 'catchup');
+}
+
+function renderSavedStoriesList() {
+  const ls = _localStore();
+  const list = $('cleanSavedList');
+  const countEl = $('savedStoriesCount');
+  const items = getSavedStories(ls);
+  if (countEl) countEl.textContent = String(items.length);
+  if (!list) return;
+  if (!items.length) {
+    list.replaceChildren(h('div', { class: 'clean-saved-empty' }, 'No saved stories yet. Tap the bookmark icon on any card to save it here.'));
+    return;
+  }
+  list.replaceChildren(...items.map((item) => {
+    const safeUrl = safeExternalUrl(item.url);
+    return h('div', { class: 'clean-saved-item' },
+      h('div', { class: 'clean-saved-item-main' },
+        h('div', { class: 'clean-saved-item-title' }, item.headline),
+        h('div', { class: 'clean-saved-item-meta' }, [item.source ? item.source.split('·')[0].trim() : '', item.date].filter(Boolean).join(' · ')),
+      ),
+      h('div', { class: 'clean-saved-item-actions' },
+        safeUrl ? h('a', { class: 'clean-catchup-pill', href: safeUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Read') : null,
+        h('button', {
+          type: 'button',
+          class: 'clean-catchup-pill',
+          'aria-label': `Remove ${item.headline}`,
+          onclick: () => {
+            toggleSavedStory(ls, item);
+            renderSavedStoriesList();
+            if (window.syncStoryEngagementUI) {
+              window.syncStoryEngagementUI(player.currentStory?.() || null, player.currentChapter?.() || null, false);
+            }
+          },
+        }, 'Remove'),
+      ),
+    );
+  }));
+}
+
+async function loadCatchUpBriefing() {
+  toast('Building your 2-min catch-up…');
+  const ed = state.edition || 'ca';
+  try {
+    const dates = await api.storyDates(ed);
+    const targetDates = (dates || []).slice(0, 5);
+    const packs = await Promise.all(targetDates.map(async (d) => {
+      const fast = typeof api.storyPackFast === 'function' ? await api.storyPackFast(d, ed).catch(() => null) : null;
+      if (fast?.rows?.length) return { date: d, rows: fast.rows };
+      const rows = await api.storyAudio(d).catch(() => []);
+      return { date: d, rows };
+    }));
+    const catchUp = buildCatchUpBriefing(packs, ed);
+    if (!catchUp) {
+      toast('Not enough recent episodes for a catch-up yet.');
+      return;
+    }
+    state.briefing = catchUp;
+    $('allStoriesSheet')?.classList.add('hidden');
+    displayBriefing();
+    player.loadClip(0, { seek: 0, autoplay: true });
+    toast(`2-Min Catch-Up ready (${catchUp.stories.length} top stories)`);
+  } catch {
+    toast("Couldn't build catch-up right now.", { error: true });
+  }
+}
+
+function renderSpeedCheckQuiz() {
+  const body = $('speedCheckBody');
+  const details = $('speedCheckDetails');
+  if (!body || !details) return;
+  const quiz = buildSpeedCheckQuiz(state.briefing);
+  details.open = false;
+  if (!quiz.length) {
+    details.classList.add('hidden');
+    body.replaceChildren();
+    return;
+  }
+  details.classList.remove('hidden');
+  body.replaceChildren(...quiz.map((q, qIdx) => {
+    const optsWrap = h('div', { class: 'speed-check-opts' });
+    q.options.forEach((opt, oIdx) => {
+      const btn = h('button', {
+        type: 'button',
+        class: 'speed-check-opt',
+        onclick: () => {
+          optsWrap.querySelectorAll('.speed-check-opt').forEach((b, bIdx) => {
+            b.disabled = true;
+            if (bIdx === q.answerIdx) b.classList.add('is-right');
+            else if (bIdx === oIdx && oIdx !== q.answerIdx) b.classList.add('is-wrong');
+          });
+        },
+      }, opt);
+      optsWrap.appendChild(btn);
+    });
+    return h('div', { class: 'speed-check-q' }, h('p', {}, `${qIdx + 1}. ${q.question}`), optsWrap);
+  }));
+}
+
+function openCaughtUpDialog() {
+  const dlg = $('caughtUpDialog');
+  if (!dlg) return;
+  const ls = _localStore();
+  const today = new Date().toLocaleDateString('en-CA');
+  recordListenDay(ls, today, state.briefing?.stories?.length || 0);
+  renderStreakAndCatchUp();
+  const info = computeStreak(getListenHistory(ls), today);
+  const sub = $('caughtUpSub');
+  if (sub) {
+    sub.textContent = info.streak >= 2
+      ? `${info.streak}-day streak! You finished all ${state.briefing?.stories?.length || 0} stories.`
+      : `You finished today's ${state.briefing?.stories?.length || 0}-story briefing.`;
+  }
+  const poll = getActivePoll();
+  renderPollInto($('caughtUpPollCard'), poll, { date: state.briefing?.date, edition: state.edition });
+  renderSpeedCheckQuiz();
+  if (typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+}
+
+function wireDialogLightDismiss(dialog) {
+  if (!dialog || ('closedBy' in HTMLDialogElement.prototype)) return;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+  dialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e)) dialog.close(); });
+}
+
+function initEngagementUI() {
+  syncLengthPills();
+  renderStreakAndCatchUp();
+  document.querySelectorAll('#cleanLengthBar .clean-length-pill').forEach((btn) => {
+    btn.addEventListener('click', () => setLengthPreset(btn.dataset.length));
+  });
+  $('cleanBookmarkBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const story = player.currentStory?.();
+    if (!story) return;
+    const { saved } = toggleSavedStory(_localStore(), story);
+    window.syncStoryEngagementUI?.(story, player.currentChapter?.(), false);
+    renderStreakAndCatchUp();
+    toast(saved ? 'Saved story for later' : 'Removed from saved');
+  });
+  $('cleanCatchUpPill')?.addEventListener('click', loadCatchUpBriefing);
+  $('startCatchUpBtn')?.addEventListener('click', loadCatchUpBriefing);
+  document.querySelectorAll('#allStoriesTabs .clean-sheet-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncAllStoriesTabs(btn.dataset.sheetTab);
+      if (btn.dataset.sheetTab === 'saved') renderSavedStoriesList();
+    });
+  });
+  $('caughtUpShareBtn')?.addEventListener('click', () => {
+    const s = state.briefing?.stories?.[0];
+    if (s) window.openShareModal?.(s);
+  });
+  $('caughtUpReplayBtn')?.addEventListener('click', () => {
+    $('caughtUpDialog')?.close?.();
+    player.restart();
+    player.audio.play().catch(() => {});
+  });
+  const caughtUpDlg = $('caughtUpDialog');
+  if (caughtUpDlg) {
+    caughtUpDlg.addEventListener('close', () => { caughtUpDlg.returnValue = ''; });
+    wireDialogLightDismiss(caughtUpDlg);
+  }
+  player.addEventListener('finished', openCaughtUpDialog);
+  let listenRecorded = false;
+  player.audio?.addEventListener('timeupdate', () => {
+    if (listenRecorded || !player.isPlaying) return;
+    if (player.position >= 45) {
+      listenRecorded = true;
+      recordListenDay(_localStore(), new Date().toLocaleDateString('en-CA'), 0);
+      renderStreakAndCatchUp();
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ account modal & sign out */
@@ -4373,6 +4809,7 @@ async function init() {
   }
   initConsentPopup();
   initPullToRefresh();
+  initEngagementUI();
   renderHeader();
   renderNotice();
   renderGuestBanner();
