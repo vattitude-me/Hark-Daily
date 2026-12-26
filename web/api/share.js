@@ -98,14 +98,16 @@ async function fetchStoryMeta(date, parsed) {
     if (!Array.isArray(rows) || !rows.length) return null;
 
     if (parsed.hash) {
-      const byHash = rows.find((r) => r.voice === 'matthew_reference+kelly_reference' && storyKey(r) === parsed.hash)
+      const byHash = rows.find((r) => r.voice === 'vatzy_reference+mina_reference' && storyKey(r) === parsed.hash)
+        || rows.find((r) => r.voice === 'matthew_reference+kelly_reference' && storyKey(r) === parsed.hash)
         || rows.find((r) => r.script && r.script.includes('[') && storyKey(r) === parsed.hash)
         || rows.find((r) => storyKey(r) === parsed.hash);
       if (byHash) return byHash;
     }
     if (parsed.section && parsed.rank) {
       return (
-        rows.find((r) => r.section === parsed.section && Number(r.rank) === parsed.rank && r.voice === 'matthew_reference+kelly_reference')
+        rows.find((r) => r.section === parsed.section && Number(r.rank) === parsed.rank && r.voice === 'vatzy_reference+mina_reference')
+        || rows.find((r) => r.section === parsed.section && Number(r.rank) === parsed.rank && r.voice === 'matthew_reference+kelly_reference')
         || rows.find((r) => r.section === parsed.section && Number(r.rank) === parsed.rank && r.script && r.script.includes('['))
         || rows.find((r) => r.section === parsed.section && Number(r.rank) === parsed.rank)
         || null
@@ -224,7 +226,11 @@ export default async function handler(req, res) {
     story: storyRow ? `${storyRow.section}-${storyRow.rank}` : parsed.storyId,
     hash: parsed.hash || null,
     title: storyRow?.title || null,
-    audio: storyRow?.audio_path ? storyRow.audio_path.replace(/matthew_reference_kelly_reference/g, 'matthew_reference__kelly_reference') : null,
+    audio: storyRow?.audio_path
+      ? storyRow.audio_path
+        .replace(/vatzy_reference_mina_reference/g, 'vatzy_reference__mina_reference')
+        .replace(/matthew_reference_kelly_reference/g, 'matthew_reference__kelly_reference')
+      : null,
     source: storyRow?.source || null,
     dur: durSec,
     image: storyImage,

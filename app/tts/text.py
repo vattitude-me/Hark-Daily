@@ -196,6 +196,17 @@ def voice_normalize(text: str, preserve_tags: bool = True) -> str:
     # Multipliers: 5x -> 5 times
     text = re.sub(r"\b(\d+(?:\.\d+)?)x\b", r"\1 times", text)
 
+    # 24/7 before word-slash replacement
+    text = re.sub(r"\b24/7\b", "twenty-four seven", text)
+
+    # Temperatures & finance shorthand
+    text = re.sub(r"(\d+(?:\.\d+)?)\s*°\s*C\b", r"\1 degrees Celsius", text)
+    text = re.sub(r"(\d+(?:\.\d+)?)\s*°\s*F\b", r"\1 degrees Fahrenheit", text)
+    text = re.sub(r"\bbps\b", "basis points", text, flags=re.I)
+    text = re.sub(r"\bYoY\b", "year over year", text)
+    text = re.sub(r"\bQoQ\b", "quarter over quarter", text)
+    text = re.sub(r"\bMoM\b", "month over month", text)
+
     # Word slashes: and/or -> and or
     text = re.sub(r"\b([a-zA-Z]+)/([a-zA-Z]+)\b", r"\1 or \2", text)
 

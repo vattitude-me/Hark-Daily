@@ -29,15 +29,27 @@ export GCE_MANAGE_VM="false"
 export GCE_INSTANCE=""
 export GCP_PROJECT=""
 export AGY_ENABLED="true"
-export AGY_MODEL="gemini-4-hydrogen-low"
+export AGY_MODEL="${AGY_MODEL:-gemini-helium-low}"
+export AGY_CONCURRENCY="${AGY_CONCURRENCY:-4}"
 export PODCAST_BATCH_DIALOGUES="true"
+export PODCAST_INCLUDE_TEASERS="${PODCAST_INCLUDE_TEASERS:-false}"
+export AUDIO_BITRATE="${AUDIO_BITRATE:-80}"
+if [ -x "$ROOT/voice_service/.venv-mlx/bin/uvicorn" ]; then
+  VOICE_UVICORN="$ROOT/voice_service/.venv-mlx/bin/uvicorn"
+  export VOICE_BACKEND="${VOICE_BACKEND:-qwen3_mlx}"
+  export QWEN_TTS_MODEL="${QWEN_TTS_MODEL:-mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit}"
+  export VOICE_PACE="${VOICE_PACE:-1.0}"
+else
+  VOICE_UVICORN="$ROOT/voice_service/.venv/bin/uvicorn"
+  export VOICE_BACKEND="${VOICE_BACKEND:-chatterbox}"
+  export VOICE_PACE="${VOICE_PACE:-0.90}"
+fi
 export CHATTERBOX_VARIANT="standard"
 export VOICE_TOPIC_MODULATION="true"
 export VOICE_SERVICE_URL="http://127.0.0.1:8090"
 export VOICE_DIR="$ROOT/voice_service/data/voices"
 export PRELOAD_VOICE="1"
 export PODCAST_ENABLED="true"
-export VOICE_PACE="0.90"
 export VOICE_TEMPERATURE="0.78"
 export VOICE_EXAGGERATION="0.50"
 export VOICE_CFG_WEIGHT="0.33"
@@ -60,9 +72,9 @@ if curl -sf --connect-timeout 1 http://127.0.0.1:8090/health | grep -q '"device"
   log "Existing local voice service at http://127.0.0.1:8090 is healthy; reusing untouched."
 else
   MANAGED_VOICE=1
-  log "Starting local Chatterbox (standard non-Turbo) voice service (Apple Silicon MPS)..."
+  log "Starting local voice service ($VOICE_BACKEND) on Apple Silicon..."
   cd "$ROOT/voice_service"
-  .venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8090 > "$SERVICE_LOG" 2>&1 &
+  "$VOICE_UVICORN" api.app:app --host 127.0.0.1 --port 8090 > "$SERVICE_LOG" 2>&1 &
   VOICE_PID=$!
 
   HEALTHY=0

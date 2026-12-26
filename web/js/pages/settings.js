@@ -382,7 +382,7 @@ export class SettingsPage {
   }
 
   /**
-   * Podcast & Playback settings: shows the active co-host pair (Matthew & Kelly)
+   * Podcast & Playback settings: shows the active co-host pair (Vatzy & Mina)
    * and playback speed controls.
    */
   voiceGroup(d) {
@@ -391,7 +391,7 @@ export class SettingsPage {
       ListRow({
         label: 'Podcast Hosts',
         detail: 'Daily two-host conversation & news analysis across every story.',
-        end: Tag('MATTHEW & KELLY', 'accent'),
+        end: Tag('VATZY & MINA', 'accent'),
       }),
       Hairline(),
       ListRow({
@@ -469,7 +469,7 @@ export class SettingsPage {
       Hairline(),
       ListRow({
         label: 'Guest Co-Hosts & Special Editions',
-        detail: 'Curated guest analysts and regional accents joining Matthew & Kelly powered by Chatterbox-Turbo.',
+        detail: 'Curated guest analysts and regional accents joining Vatzy & Mina powered by Qwen3-TTS.',
         end: Tag('PREVIEW', 'warn'),
         onClick: () => this.openSuggest('New Voice'),
       }),

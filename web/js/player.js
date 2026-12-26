@@ -77,6 +77,9 @@ export class Player extends EventTarget {
     this.wakeLock = null;
     this.isTransitioningClip = false;
     this._lastNativeSyncKey = null;
+    this._blobCache = new Map();
+    this._blobInflight = new Map();
+    this._maxBlobCache = 3;
 
     if (this.audio) {
       this.audio.preload = 'auto';
@@ -321,12 +324,16 @@ export class Player extends EventTarget {
     audioEl.addEventListener('play', () => {
       if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
       this.isTransitioningClip = false;
+      audioEl.muted = false;
+      if (audioEl.volume === 0) audioEl.volume = 1.0;
       this.setPlaying(true);
       this.preloadNext();
     });
     audioEl.addEventListener('playing', () => {
       if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
       this.isTransitioningClip = false;
+      audioEl.muted = false;
+      if (audioEl.volume === 0) audioEl.volume = 1.0;
       this.setPlaying(true);
     });
     audioEl.addEventListener('pause', () => {
@@ -440,6 +447,9 @@ export class Player extends EventTarget {
       say("This clip didn't load on the current connection. Tap play to try again.", { error: true, ms: 6000 });
       return;
     }
+    // Always evict any stale prefetched Blob so retry hits the network fresh.
+    const failedClip = this.clips[idx];
+    if (failedClip?.url) this._evictBlob(failedClip.url);
     noteSlow();
     this.setBuffering(true);
     this._retryTimer = setTimeout(attempt, 1500 * 2 ** (this.retry.count - 1));
@@ -509,6 +519,73 @@ export class Player extends EventTarget {
     return found;
   }
 
+  _getCachedBlob(remoteUrl) {
+    if (!remoteUrl || !this._blobCache?.has(remoteUrl)) return null;
+    const blobUrl = this._blobCache.get(remoteUrl);
+    // Refresh LRU recency so actively used clips stay pinned ahead of stale entries.
+    this._blobCache.delete(remoteUrl);
+    this._blobCache.set(remoteUrl, blobUrl);
+    return blobUrl;
+  }
+
+  _evictBlob(remoteUrl) {
+    if (!remoteUrl || !this._blobCache?.has(remoteUrl)) return;
+    const blobUrl = this._blobCache.get(remoteUrl);
+    this._blobCache.delete(remoteUrl);
+    try {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(blobUrl);
+      }
+    } catch {}
+  }
+
+  _clearBlobCache() {
+    if (!this._blobCache) return;
+    for (const remoteUrl of [...this._blobCache.keys()]) {
+      this._evictBlob(remoteUrl);
+    }
+    if (this._blobInflight) {
+      for (const ctrl of this._blobInflight.values()) {
+        try { ctrl?.abort?.(); } catch {}
+      }
+      this._blobInflight.clear();
+    }
+  }
+
+  prefetchClip(idx) {
+    const clip = this.clips?.[idx];
+    if (!clip?.url || clip.gap) return null;
+    if (!/^https?:\/\//i.test(clip.url)) return null;
+    if (typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    if (isOffline()) return null;
+    if (isSlow() && !this.currentClipBuffered()) return null;
+    if (this._blobCache.has(clip.url) || this._blobInflight.has(clip.url)) return null;
+
+    const url = clip.url;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    if (ctrl) this._blobInflight.set(url, ctrl);
+    return fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
+      .then((res) => (res && res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob) return null;
+        if (this._blobCache.has(url)) return this._blobCache.get(url);
+        const blobUrl = URL.createObjectURL(blob);
+        this._blobCache.set(url, blobUrl);
+        const maxCache = this._maxBlobCache || 3;
+        while (this._blobCache.size > maxCache) {
+          const activeSrc = this.audio?.src || '';
+          const candidate = [...this._blobCache.entries()].find(([, bUrl]) => bUrl !== activeSrc);
+          if (!candidate) break;
+          this._evictBlob(candidate[0]);
+        }
+        return blobUrl;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this._blobInflight.delete(url);
+      });
+  }
+
   /** Make clip `i` active, optionally seeking within it, and pre-buffer the next one. */
   loadClip(i, { seek = 0, autoplay = null, forceReload = false } = {}) {
     const play = autoplay === null ? this.isPlaying : autoplay;
@@ -536,10 +613,12 @@ export class Player extends EventTarget {
       } catch {}
     }
 
+    const cachedBlobUrl = (!forceReload && this._getCachedBlob(clip.url)) || null;
+    const targetSrc = cachedBlobUrl || clip.url;
     const needsLoad = forceReload || el.dataset.clip !== String(i) || !el.src || el.error;
     if (needsLoad) {
       el.dataset.clip = String(i);
-      el.src = clip.url;
+      el.src = targetSrc;
       try { el.load(); } catch {}
     }
     if (seek > 0) {
@@ -561,6 +640,11 @@ export class Player extends EventTarget {
           if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
           this.isTransitioningClip = false;
           console.warn('[player] loadClip play failed:', err);
+          if (cachedBlobUrl && err?.name !== 'NotAllowedError') {
+            this._evictBlob(clip.url);
+            this.loadClip(i, { seek, autoplay: true, forceReload: true });
+            return;
+          }
           if ((clip?.gap || clip?.banter || clip?.note) && this.clips && this.index + 1 < this.clips.length) {
             console.log('[player] transition audio play failed, advancing to next clip');
             this.isTransitioningClip = true;
@@ -599,11 +683,19 @@ export class Player extends EventTarget {
     // has fully buffered; the 'progress' listener calls back in.
     if (isSlow() && !this.currentClipBuffered()) return;
 
-    if (preloader.dataset.clip !== String(nextIdx)) {
+    if (!this._blobCache?.has(next.url) && preloader.dataset.clip !== String(nextIdx)) {
       preloader.dataset.clip = String(nextIdx);
       preloader.preload = 'auto';
       preloader.src = next.url;
       try { preloader.load(); } catch {}
+    }
+    this.prefetchClip(nextIdx);
+    if (!isSlow()) {
+      let afterIdx = nextIdx + 1;
+      while (afterIdx < this.clips.length && this.clips[afterIdx]?.gap) {
+        afterIdx++;
+      }
+      if (afterIdx < this.clips.length) this.prefetchClip(afterIdx);
     }
   }
 
@@ -612,7 +704,9 @@ export class Player extends EventTarget {
     if (this.clips && this.index + 1 < this.clips.length) {
       this.isTransitioningClip = true;
       const nextIdx = this.index + 1;
-      this.loadClip(nextIdx, { seek: 0, autoplay: true, forceReload: true });
+      const nextUrl = this.clips[nextIdx]?.url;
+      const hasBlob = Boolean(nextUrl && this._blobCache?.has(nextUrl));
+      this.loadClip(nextIdx, { seek: 0, autoplay: true, forceReload: !hasBlob });
       this.tick();
       this.syncPositionState();
       return;
@@ -655,6 +749,7 @@ export class Player extends EventTarget {
     this.current = null;
     this.index = 0;
     this._lastNativeSyncKey = null;
+    this._clearBlobCache();
     if (typeof document !== 'undefined') {
       const transText = document.getElementById('transcriptText');
       if (transText) {
@@ -1589,7 +1684,7 @@ export class Player extends EventTarget {
     const readerBadgeText = document.getElementById('readerImageBadgeText');
     if (readerBadgeText) {
       if (isIntroOrBanter) {
-        readerBadgeText.textContent = this.briefing?.mode === 'podcast' ? 'Voiced by AI Duo · Matthew & Kelly' : 'Daily news intro';
+        readerBadgeText.textContent = this.briefing?.mode === 'podcast' ? 'Voiced by AI Duo · Vatzy & Mina' : 'Daily news intro';
       } else if (story) {
         const idx = b.stories.indexOf(story) + 1;
         readerBadgeText.textContent = idx ? `Now Voicing · Story ${idx} of ${b.stories.length}` : 'Now Voicing';
@@ -1621,11 +1716,11 @@ export class Player extends EventTarget {
     const cleanNowVoicing = document.getElementById('playerCoverBadgeText');
     if (cleanNowVoicing) {
       if (isIntroOrBanter) {
-        cleanNowVoicing.textContent = 'AI Duo · Matthew & Kelly';
+        cleanNowVoicing.textContent = 'AI Duo · Vatzy & Mina';
       } else if (activeSpeaker) {
         cleanNowVoicing.textContent = `AI Duo · ${activeSpeaker}`;
       } else if (this.briefing?.mode === 'podcast') {
-        cleanNowVoicing.textContent = 'AI Duo · Matthew & Kelly';
+        cleanNowVoicing.textContent = 'AI Duo · Vatzy & Mina';
       } else {
         cleanNowVoicing.textContent = 'Now voicing';
       }

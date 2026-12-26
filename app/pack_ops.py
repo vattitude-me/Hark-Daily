@@ -17,6 +17,10 @@ STATIC_DATE = "2000-01-01"
 PACK_READY = "pack_ready"
 
 VOICES: dict[str, dict[str, str]] = {
+    "vatzy_reference+mina_reference": {"name": "Vatzy & Mina", "gender": "duo"},
+    "vatzy_reference": {"name": "Vatzy", "gender": "male"},
+    "mina_reference": {"name": "Mina", "gender": "female"},
+    # Legacy host IDs preserved for historical packs and test suites
     "matthew_reference+kelly_reference": {"name": "Matthew & Kelly", "gender": "duo"},
     "matthew_reference": {"name": "Matthew", "gender": "male"},
     "kelly_reference": {"name": "Kelly", "gender": "female"},
@@ -29,7 +33,7 @@ VOICES: dict[str, dict[str, str]] = {
     "jerry_reference": {"name": "Jerry", "gender": "male"},
     "c3po_reference": {"name": "C-3PO", "gender": "male"},
 }
-DEFAULT_VOICE = "matthew_reference+kelly_reference"
+DEFAULT_VOICE = "vatzy_reference+mina_reference"
 
 
 def voice_slug(voice: str) -> str:
@@ -38,7 +42,7 @@ def voice_slug(voice: str) -> str:
 
 
 def voice_name(voice: str | None) -> str:
-    """Human-readable narrator label, e.g. 'Matthew & Kelly' or 'Matthew'."""
+    """Human-readable narrator label, e.g. 'Vatzy & Mina' or 'Vatzy'."""
     if not voice:
         return "the narrator"
     if voice in VOICES:

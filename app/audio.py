@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 import wave
@@ -71,28 +72,59 @@ def decode_audio(data: bytes, sr: int = SAMPLE_RATE, fallback_duration: float = 
     return (0.12 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
 
 
+def room_tone_bed(seconds: float, sr: int = SAMPLE_RATE, *, level_db: float = -62.0, seed: int = 17) -> np.ndarray:
+    """Generate deterministic low-passed studio room tone so turn gaps never drop to digital zero."""
+    n = max(0, int(round(seconds * sr)))
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    rng = np.random.default_rng(seed)
+    white = rng.standard_normal(n).astype(np.float32)
+    # One-pole gentle low-pass smoothing for warm pink-ish room floor (no harsh hiss).
+    kernel = np.array([0.20, 0.30, 0.30, 0.20], dtype=np.float32)
+    warm = np.convolve(white, kernel, mode="same")
+    rms = float(np.sqrt(np.mean(warm**2))) if warm.size else 0.0
+    target_rms = float(10.0 ** (level_db / 20.0))
+    if rms > 1e-8:
+        warm = warm * (target_rms / rms)
+    return warm.astype(np.float32)
+
+
 def stitch_turns(
     turn_clips: list[tuple[np.ndarray, float]],
     sr: int = SAMPLE_RATE,
     lead_in: float = 0.08,
     tail_out: float = 0.12,
+    *,
+    room_tone: bool = False,
+    soft_limit: bool = True,
+    pad_start: float = 0.04,
+    pad_end: float = 0.085,
 ) -> tuple[np.ndarray, list[tuple[float, float]]]:
     """Stitch (samples, pause_after_sec) host turns into a single normalized waveform.
 
-    Trims dead air on each turn with asymmetric padding (40ms start, 85ms end), normalizes
-    loudness to a unified target RMS, applies a 12 ms cosine/linear de-click fade, and inserts
-    exact PCM silence between turns. Returns ``(combined_samples, [(start_sec, end_sec), ...])``.
+    Trims dead air on each turn with asymmetric padding, levels loudness, applies a smooth
+    raised-cosine de-click fade, and inserts silence or subtle studio room tone between turns.
+    Returns ``(combined_samples, [(start_sec, end_sec), ...])``.
     """
     if not turn_clips:
         return silence(0.1, sr), []
-    parts: list[np.ndarray] = [silence(lead_in, sr)] if lead_in > 0 else []
+    gap_fn = (lambda s, idx=0: room_tone_bed(s, sr, seed=17 + idx)) if room_tone else (lambda s, idx=0: silence(s, sr))
+    parts: list[np.ndarray] = [gap_fn(lead_in, 0)] if lead_in > 0 else []
     cursor = sum(p.size for p in parts)
     marks: list[tuple[float, float]] = []
     for idx, (samples, pause_after) in enumerate(turn_clips):
-        trimmed = trim_silence(samples, pad_start=0.04, pad_end=0.085, sr=sr)
+        trimmed = trim_silence(samples, pad_start=pad_start, pad_end=pad_end, sr=sr)
         if trimmed.size == 0:
-            trimmed = samples if samples.size > 0 else silence(0.2, sr)
-        clip = fade(level(trimmed), sr=sr).astype(np.float32)
+            trimmed = samples if samples.size > 0 else gap_fn(0.2, idx + 1)
+        if soft_limit:
+            leveled = level(trimmed)
+        else:
+            rms = float(np.sqrt(np.mean(trimmed**2))) if trimmed.size else 0.0
+            leveled = trimmed * (0.085 / rms) if rms > 1e-5 else trimmed
+            peak = float(np.max(np.abs(leveled))) if leveled.size else 0.0
+            if peak > 0.95:
+                leveled = leveled * (0.95 / peak)
+        clip = fade(leveled, sr=sr).astype(np.float32)
         start = cursor / sr
         parts.append(clip)
         cursor += clip.size
@@ -100,7 +132,7 @@ def stitch_turns(
         marks.append((round(start, 3), round(end, 3)))
         gap_sec = pause_after if idx < len(turn_clips) - 1 else tail_out
         if gap_sec > 0:
-            gap = silence(gap_sec, sr)
+            gap = gap_fn(gap_sec, idx + 10)
             parts.append(gap)
             cursor += gap.size
     return np.concatenate(parts) if parts else silence(0.1, sr), marks
@@ -143,8 +175,8 @@ def level(samples: np.ndarray, target_rms: float = 0.085) -> np.ndarray:
 
 def fade(samples: np.ndarray, ms: float = 12, sr: int = SAMPLE_RATE) -> np.ndarray:
     n = min(int(sr * ms / 1000), samples.size // 2)
-    if n:
-        ramp = np.linspace(0, 1, n, dtype=np.float32)
+    if n > 1:
+        ramp = (0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, n, dtype=np.float32)))).astype(np.float32)
         samples = samples.copy()
         samples[:n] *= ramp
         samples[-n:] *= ramp[::-1]
@@ -168,9 +200,49 @@ def assemble(segments: list[tuple[str, np.ndarray, float]], sr: int = SAMPLE_RAT
     return np.concatenate(parts), marks
 
 
-def encode_mp3(samples: np.ndarray, sr: int = SAMPLE_RATE, bitrate: int = 64) -> bytes:
+def master_broadcast(
+    samples: np.ndarray,
+    sr: int = SAMPLE_RATE,
+    *,
+    target_lufs: float = -16.0,
+) -> np.ndarray:
+    """Apply EBU R128 broadcast mastering (HPF + gentle compression + loudnorm) with safe fallback."""
+    arr = np.asarray(samples, dtype=np.float32)
+    if arr.size < int(0.4 * sr) or not shutil.which("ffmpeg"):
+        return level(arr)
+    rms = float(np.sqrt(np.mean(arr**2)))
+    if rms < 1e-4:
+        return arr
+    pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+    chain = (
+        "highpass=f=75,"
+        "acompressor=threshold=-20dB:ratio=2.0:attack=10:release=120,"
+        f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7.5"
+    )
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-f", "s16le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
+                "-filter:a", chain,
+                "-f", "s16le", "-ar", str(sr), "-ac", "1", "pipe:1",
+            ],
+            input=pcm16,
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0
+    except Exception:
+        pass
+    return level(arr)
+
+
+def encode_mp3(samples: np.ndarray, sr: int = SAMPLE_RATE, bitrate: int | None = None) -> bytes:
     import lameenc
 
+    if bitrate is None:
+        bitrate = int(os.getenv("AUDIO_BITRATE", "80"))
     pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
     enc = lameenc.Encoder()
     enc.set_bit_rate(bitrate)

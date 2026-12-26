@@ -22,11 +22,18 @@ import gc
 import io
 import logging
 import os
+import importlib.util
+import platform
+import re
+import sys
 import threading
 from pathlib import Path
 
 import soundfile as sf
-import torch
+try:
+    import torch
+except ImportError:  # pragma: no cover — MLX venv does not require PyTorch
+    torch = None  # type: ignore[assignment]
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -62,10 +69,23 @@ app.add_middleware(
 
 CLIP_SUFFIXES = {".wav", ".mp3", ".m4a", ".aiff", ".aif", ".flac", ".ogg"}
 
-_voice: TurboVoice | None = None
+_voice: object | None = None
 _voice_lock = threading.Lock()
 
 VOICE_API_KEY = os.getenv("VOICE_API_KEY")
+
+
+def resolve_backend() -> str:
+    """Resolve active TTS backend: ``'qwen3_mlx'`` or ``'chatterbox'``."""
+    raw = os.getenv("VOICE_BACKEND", "auto").strip().lower()
+    if raw in {"qwen3_mlx", "qwen3", "qwen", "mlx"}:
+        return "qwen3_mlx"
+    if raw in {"chatterbox", "turbo", "standard"}:
+        return "chatterbox"
+    is_apple_silicon = platform.system() == "Darwin" and platform.machine() == "arm64"
+    if is_apple_silicon and importlib.util.find_spec("mlx_audio") is not None:
+        return "qwen3_mlx"
+    return "chatterbox"
 
 
 def verify_api_key(authorization: str | None = Header(None, alias="Authorization")) -> None:
@@ -108,6 +128,7 @@ def clips() -> list[dict]:
     directory = voice_dir()
     if not directory.is_dir():
         return []
+    min_seconds = 3.0 if resolve_backend() == "qwen3_mlx" else 5.0
     found = []
     for path in sorted(directory.iterdir()):
         if path.suffix.lower() not in CLIP_SUFFIXES:
@@ -116,12 +137,13 @@ def clips() -> list[dict]:
             info = sf.info(str(path))
         except Exception:  # noqa: BLE001 — an unreadable file is simply not offered
             continue
+        usable = info.duration >= min_seconds if min_seconds == 3.0 else info.duration > min_seconds
         found.append({
             "name": path.stem,
             "file": path.name,
             "seconds": round(info.duration, 2),
-            # Chatterbox asserts the reference is longer than 5 seconds.
-            "usable": info.duration > 5.0,
+            "usable": usable,
+            "has_transcript": path.with_suffix(".txt").is_file(),
         })
     return found
 
@@ -147,32 +169,45 @@ def clip_path(name: str) -> Path:
     raise HTTPException(status_code=400, detail=f"Unknown voice '{name}'")
 
 
-def target_for(requested: str | None) -> Path:
+def target_for(requested: str | None, style: str | None = None) -> Path:
     """The clip to clone: the one the caller named, else the default.
 
     With no ``reference.wav`` we fall back to the first usable clip, so the API can
-    be tried before a voice has been chosen.
+    be tried before a voice has been chosen. When ``style`` is supplied, resolve
+    ``<dir>/styles/<stem>_<style>.wav`` if present; otherwise fall back to the base clip.
     """
     if requested:
-        return clip_path(requested)
-    default = reference_path()
-    if default is None:
-        first = next((c for c in clips() if c["usable"]), None)
-        default = clip_path(first["file"]) if first else None
-    if default is None or not default.exists():
-        raise HTTPException(
-            status_code=400,
-            detail="No voice available. Add a clip to data/voices/, or pass one from /voices.",
-        )
-    return default
+        base = clip_path(requested)
+    else:
+        default = reference_path()
+        if default is None:
+            first = next((c for c in clips() if c["usable"]), None)
+            default = clip_path(first["file"]) if first else None
+        if default is None or not default.exists():
+            raise HTTPException(
+                status_code=400,
+                detail="No voice available. Add a clip to data/voices/, or pass one from /voices.",
+            )
+        base = default
+    if style and re.fullmatch(r"[A-Za-z0-9_-]+", style.strip()):
+        styled = (base.parent / "styles" / f"{base.stem}_{style.strip().lower()}.wav").resolve()
+        if (base.parent / "styles").resolve() in styled.parents and styled.is_file():
+            return styled
+    return base
 
 
-def get_voice() -> TurboVoice:
+def get_voice():
     """The one loaded model. Loading is lazy so the API can report health first."""
     global _voice
     with _voice_lock:
         if _voice is None:
-            _voice = TurboVoice(reference_path())
+            backend = resolve_backend()
+            if backend == "qwen3_mlx":
+                from turbo_voice.qwen_mlx import QwenMLXVoice
+
+                _voice = QwenMLXVoice(reference_path())
+            else:
+                _voice = TurboVoice(reference_path())
         return _voice
 
 
@@ -188,8 +223,20 @@ def _fail(exc: Exception) -> HTTPException:
 
 
 def _cleanup_memory() -> None:
-    """Release Python tensor references first, then sync and empty GPU allocator caches."""
+    """Release Python tensor references first, then sync and empty GPU/MLX allocator caches."""
     gc.collect()
+    if resolve_backend() == "qwen3_mlx":
+        mx = sys.modules.get("mlx.core")
+        if mx is not None:
+            try:
+                if hasattr(mx, "clear_cache"):
+                    mx.clear_cache()
+                elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+                    mx.metal.clear_cache()
+            except Exception:
+                pass
+    if torch is None:
+        return
     try:
         if (
             hasattr(torch, "backends")
@@ -215,6 +262,7 @@ class SynthRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=10000, description="Script text to synthesize (max 10,000 characters)")
     beat: float | None = Field(None, gt=0, le=5.0)
     voice: str | None = Field(None, description="Clip name from /voices; defaults to reference.wav")
+    style: str | None = Field(None, max_length=32, description="Optional reference style variant (e.g. 'sober')")
     temperature: float | None = Field(None, gt=0.1, le=1.5, description="Sampling temperature for expressiveness (default 0.87)")
     top_p: float | None = Field(None, gt=0.1, le=1.0, description="Nucleus sampling top_p (default 0.98)")
     repetition_penalty: float | None = Field(None, ge=1.0, le=2.0)
@@ -223,10 +271,21 @@ class SynthRequest(BaseModel):
     cfg_weight: float | None = Field(None, ge=0.0, le=1.0, description="Non-Turbo CFG adherence weight (lower = slower/more relaxed cadence)")
 
 
+class BatchSynthRequest(BaseModel):
+    texts: list[str] = Field(..., min_length=1, max_length=16, description="List of scripts sharing one reference voice")
+    voice: str | None = Field(None, description="Clip name from /voices; defaults to reference.wav")
+    style: str | None = Field(None, max_length=32, description="Optional reference style variant (e.g. 'sober')")
+    temperature: float | None = Field(None, gt=0.1, le=1.5)
+    top_p: float | None = Field(None, gt=0.1, le=1.0)
+    repetition_penalty: float | None = Field(None, ge=1.0, le=2.0)
+    pace: float | None = Field(None, ge=0.75, le=1.25)
+
+
 class SampleRequest(BaseModel):
     text: str | None = Field(None, max_length=2000, description="Sample text (max 2,000 characters)")
     beat: float | None = Field(None, gt=0, le=5.0)
     voice: str | None = Field(None, description="Clip name from /voices; defaults to reference.wav")
+    style: str | None = Field(None, max_length=32, description="Optional reference style variant (e.g. 'sober')")
     temperature: float | None = Field(None, gt=0.1, le=1.5)
     top_p: float | None = Field(None, gt=0.1, le=1.0)
     pace: float | None = Field(None, ge=0.75, le=1.25)
@@ -237,11 +296,21 @@ class SampleRequest(BaseModel):
 @app.get("/health")
 def health() -> dict:
     ref = reference_path()
+    backend = resolve_backend()
+    model_id = (
+        getattr(_voice, "model_id", None)
+        or os.getenv("QWEN_TTS_MODEL", "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit")
+        if backend == "qwen3_mlx"
+        else f"chatterbox-{normalize_variant()}"
+    )
+    device = "mlx" if backend == "qwen3_mlx" else pick_device()
     return {
         "status": "ok" if ref else "no-default-voice",
-        "device": pick_device(),
-        "variant": _voice.variant if _voice is not None else normalize_variant(),
-        "sample_rate": SAMPLE_RATE,
+        "backend": backend,
+        "model": model_id,
+        "device": device,
+        "variant": _voice.variant if _voice is not None else ("qwen3-mlx" if backend == "qwen3_mlx" else normalize_variant()),
+        "sample_rate": getattr(_voice, "sample_rate", SAMPLE_RATE),
         "loaded": _voice is not None,
         "default_voice": ref.name if ref else None,
         "clips": len(clips()),
@@ -268,7 +337,7 @@ def synthesize(req: SynthRequest, format: str = Query("wav", pattern="^(wav|mp3)
             val = getattr(req, k, None)
             if val is not None:
                 kwargs[k] = val
-        target = target_for(req.voice)
+        target = target_for(req.voice, style=req.style)
         audio, _ = voice.render(req.text, reference=target, **kwargs)
     except HTTPException:
         raise
@@ -297,6 +366,49 @@ def synthesize(req: SynthRequest, format: str = Query("wav", pattern="^(wav|mp3)
     )
 
 
+@app.post("/synthesize/batch", dependencies=[Depends(verify_api_key)])
+def synthesize_batch(req: BatchSynthRequest, format: str = Query("wav", pattern="^(wav|mp3)$")) -> dict:
+    """Batch-synthesize multiple scripts for the same reference speaker in one forward pass when supported."""
+    sr = SAMPLE_RATE
+    try:
+        voice = get_voice()
+        sr = getattr(voice, "sample_rate", SAMPLE_RATE)
+        kwargs: dict = {}
+        for k in ("temperature", "top_p", "repetition_penalty", "pace"):
+            val = getattr(req, k, None)
+            if val is not None:
+                kwargs[k] = val
+        target = target_for(req.voice, style=req.style)
+        if hasattr(voice, "render_batch"):
+            clips_audio = voice.render_batch(req.texts, reference=target, **kwargs)
+        else:
+            clips_audio = [voice.render(t, reference=target, **kwargs)[0] for t in req.texts]
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _fail(exc) from exc
+    finally:
+        _cleanup_memory()
+
+    items: list[dict] = []
+    for audio in clips_audio:
+        if audio.size == 0:
+            items.append({"duration": 0.0, "audio_b64": ""})
+            continue
+        if format == "mp3":
+            try:
+                body = to_mp3(audio, sr)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+        else:
+            body = wav_bytes(audio, rate=sr)
+        items.append({
+            "duration": round(audio.size / sr, 3),
+            "audio_b64": base64.b64encode(body).decode(),
+        })
+    return {"voice": target.name, "sample_rate": sr, "format": format, "items": items}
+
+
 @app.post("/news/sample", dependencies=[Depends(verify_api_key)])
 def news_sample(req: SampleRequest) -> dict:
     """Build a sample bulletin and return it with timings, for the PWA demo."""
@@ -308,7 +420,7 @@ def news_sample(req: SampleRequest) -> dict:
             val = getattr(req, k, None)
             if val is not None:
                 kwargs[k] = val
-        target = target_for(req.voice)
+        target = target_for(req.voice, style=req.style)
         audio, marks = voice.render(text, reference=target, **kwargs)
     except HTTPException:
         raise

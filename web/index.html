@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Hark Daily — The daily news podcast</title>
-  <meta name="description" content="A daily news podcast. The day's news, in conversation, with AI hosts Matthew &amp; Kelly.">
+  <meta name="description" content="A daily news podcast. The day's news, in conversation, with AI hosts Vatzy &amp; Mina.">
   <link rel="canonical" href="https://hark.vattitude.ca/">
 
   <!-- OpenGraph / Facebook / LinkedIn / WhatsApp -->
@@ -12,7 +12,7 @@
   <meta property="og:url" content="https://hark.vattitude.ca/">
   <meta property="og:site_name" content="Hark Daily">
   <meta property="og:title" content="Hark Daily — The daily news podcast">
-  <meta property="og:description" content="A daily news podcast. The day's news, in conversation, with AI hosts Matthew &amp; Kelly.">
+  <meta property="og:description" content="A daily news podcast. The day's news, in conversation, with AI hosts Vatzy &amp; Mina.">
   <meta property="og:image" content="https://hark.vattitude.ca/icons/og-thumb-dark.png">
   <meta property="og:image:secure_url" content="https://hark.vattitude.ca/icons/og-thumb-dark.png">
   <meta property="og:image:type" content="image/png">
@@ -24,7 +24,7 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:url" content="https://hark.vattitude.ca/">
   <meta name="twitter:title" content="Hark Daily — The daily news podcast">
-  <meta name="twitter:description" content="A daily news podcast. The day's news, in conversation, with AI hosts Matthew &amp; Kelly.">
+  <meta name="twitter:description" content="A daily news podcast. The day's news, in conversation, with AI hosts Vatzy &amp; Mina.">
   <meta name="twitter:image" content="https://hark.vattitude.ca/icons/og-thumb-dark.png">
 
   <!-- Apple iOS / PWA -->
@@ -82,9 +82,15 @@
 
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#17120E">
+  <link rel="preconnect" href="https://oohbmeffdncyzujmeqcz.supabase.co" crossorigin>
   <link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/css/styles.css?v=72">
+  <link rel="modulepreload" href="/js/app.js?v=111">
+  <link rel="modulepreload" href="/js/api.js">
+  <link rel="modulepreload" href="/js/player.js">
+  <link rel="modulepreload" href="/js/storypack.js">
+  <link rel="modulepreload" href="/js/network.js">
+  <link rel="stylesheet" href="/css/styles.css?v=74">
   <script>
     try {
       const t = localStorage.getItem('mb-theme');
@@ -119,7 +125,8 @@
       var timer = setInterval(function () {
         waited += 500;
         if (window.__harkBooted) {
-          if (waited >= 2200) { clearInterval(timer); done(); }
+          clearInterval(timer);
+          done();
           return;
         }
         var offline = navigator.onLine === false;
@@ -229,10 +236,10 @@
         <section class="landing-welcome" aria-labelledby="landingTitle">
           <span class="badge badge-accent"><span class="badge-dot" aria-hidden="true"></span>New episode daily</span>
           <h1 class="landing-title" id="landingTitle">The day's news, in conversation.</h1>
-          <p class="landing-lead">Today's episode covers seven sections of news, talked through by two hosts, Matthew &amp; Kelly. A new episode is ready every morning.</p>
+          <p class="landing-lead">Today's episode covers seven sections of news, talked through by two hosts, Vatzy &amp; Mina. A new episode is ready every morning.</p>
           <ul class="landing-points">
             <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Choose the topics you follow and their order</span></li>
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Hosted by Matthew &amp; Kelly with natural conversational analysis</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Hosted by Vatzy &amp; Mina with natural conversational analysis</span></li>
             <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Canada, United States, and India editions updated daily</span></li>
             <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Free to listen, with no ads</span></li>
           </ul>
@@ -424,7 +431,7 @@
                 <rect class="clean-eq-bar-2" x="6.5" y="1" width="3" height="12" rx="1.5"/>
                 <rect class="clean-eq-bar-3" x="12" y="4" width="3" height="9" rx="1.5"/>
               </svg>
-              <span id="playerCoverBadgeText">AI Duo · Matthew &amp; Kelly</span>
+              <span id="playerCoverBadgeText">AI Duo · Vatzy &amp; Mina</span>
             </div>
             <div class="clean-cover-actions">
               <button class="clean-cover-share-btn clean-cover-action-btn" type="button" id="cleanReportBtn" aria-label="Report article or audio issue" title="Report issue with this story">
@@ -655,7 +662,7 @@
               <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
             </div>
             <div class="clean-drawer-version-row">
-              <div class="clean-drawer-version" id="cleanDrawerVersion">Hark Daily v1.0.26</div>
+              <div class="clean-drawer-version" id="cleanDrawerVersion">Hark Daily v1.0.27</div>
               <button class="clean-drawer-version-btn" id="cleanDrawerVersionBtn" type="button" aria-label="Check for app updates" title="Check for app updates">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-1.19"/></svg>
                 <span>Check for update</span>
@@ -1304,6 +1311,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/js/vendor/supabase.min.js"></script>
-  <script type="module" src="/js/app.js?v=109"></script>
+  <script type="module" src="/js/app.js?v=111"></script>
 </body>
 </html>

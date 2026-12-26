@@ -64,6 +64,10 @@ class ChatterboxEngine:
         if not url:
             raise RuntimeError("VOICE_SERVICE_URL is not set")
         voice_map = {
+            "vatzy": "vatzy_reference",
+            "vatzy_reference": "vatzy_reference",
+            "mina": "mina_reference",
+            "mina_reference": "mina_reference",
             "matthew": "matthew_reference",
             "matthew_american": "matthew_reference",
             "matthew_reference": "matthew_reference",
@@ -77,7 +81,7 @@ class ChatterboxEngine:
             "jerry": "jerry_reference",
             "jerry_reference": "jerry_reference",
         }
-        ref = voice_map.get(voice, voice or "matthew_reference")
+        ref = voice_map.get(voice, voice or "vatzy_reference")
         with httpx.Client(timeout=180) as client:
             resp = client.post(f"{url}/synthesize", params={"format": "wav"}, json={"text": text, "voice": ref})
             resp.raise_for_status()

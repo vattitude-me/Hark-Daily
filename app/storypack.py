@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import logging
 import time
@@ -137,6 +138,7 @@ async def synthesise(
     exaggeration: float | None = None,
     cfg_weight: float | None = None,
     beat: float | None = None,
+    style: str | None = None,
     fmt: str = "mp3",
 ) -> tuple[bytes, float]:
     """Request one synthesized clip (MP3 or WAV) from the voice service with retry backoff."""
@@ -145,7 +147,7 @@ async def synthesise(
     for param, value in (
         ("pace", pace), ("temperature", temperature), ("top_p", top_p),
         ("repetition_penalty", repetition_penalty), ("exaggeration", exaggeration),
-        ("cfg_weight", cfg_weight), ("beat", beat),
+        ("cfg_weight", cfg_weight), ("beat", beat), ("style", style or None),
     ):
         if value is not None:
             payload[param] = value
@@ -171,6 +173,53 @@ async def synthesise(
     if down:
         raise VoiceServiceDown(f"voice service unavailable after {attempts} attempts: {last}")
     raise last  # type: ignore[misc]
+
+
+async def synthesise_batch(
+    client: httpx.AsyncClient,
+    base: str,
+    texts: list[str],
+    voice: str,
+    *,
+    fmt: str = "wav",
+    pace: float | None = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    repetition_penalty: float | None = None,
+    style: str | None = None,
+) -> list[tuple[bytes, float]]:
+    """Batch-synthesize same-speaker texts via ``/synthesize/batch``, falling back to ``synthesise``."""
+    if not texts:
+        return []
+    cleaned = [clean_punctuation(voice_phonetic_normalize(t)) for t in texts]
+    payload: dict[str, Any] = {"texts": cleaned, "voice": voice}
+    for param, value in (
+        ("pace", pace), ("temperature", temperature), ("top_p", top_p),
+        ("repetition_penalty", repetition_penalty), ("style", style or None),
+    ):
+        if value is not None:
+            payload[param] = value
+
+    resp = await client.post(f"{base}/synthesize/batch", params={"format": fmt}, json=payload)
+    if resp.status_code in (404, 405):
+        out: list[tuple[bytes, float]] = []
+        for t in texts:
+            out.append(await synthesise(
+                client, base, t, voice, fmt=fmt, pace=pace,
+                temperature=temperature, top_p=top_p, repetition_penalty=repetition_penalty,
+                style=style,
+            ))
+        return out
+    if resp.status_code >= 400:
+        raise RuntimeError(f"voice service batch {resp.status_code}: {resp.text[:200]}")
+    data = resp.json()
+    items = data.get("items") or []
+    if len(items) != len(texts):
+        raise RuntimeError(f"voice service batch returned {len(items)} items for {len(texts)} texts")
+    return [
+        (base64.b64decode(item["audio_b64"]) if item.get("audio_b64") else b"", float(item.get("duration") or 0.0))
+        for item in items
+    ]
 
 
 async def ensure_static_notes(
@@ -483,6 +532,26 @@ def upsert_story_audio(store, row: dict) -> None:
             raise
 
 
+def upsert_story_audio_batch(store, rows: list[dict], chunk_size: int = 50) -> None:
+    """Upsert ``story_audio`` rows in chunks with uniform keys for PostgREST bulk inserts."""
+    if not rows:
+        return
+    step = max(1, int(chunk_size))
+    for i in range(0, len(rows), step):
+        raw_chunk = rows[i : i + step]
+        # PostgREST requires every row in a bulk JSON array insert to share the same keys.
+        all_keys = list(dict.fromkeys(k for r in raw_chunk for k in r.keys()))
+        chunk = [{k: r.get(k) for k in all_keys} for r in raw_chunk]
+        try:
+            store.insert("story_audio", chunk, on_conflict="date,section,rank,voice")
+        except Exception as exc:
+            if "marks" in str(exc).lower() and "marks" in all_keys:
+                stripped = [{k: v for k, v in r.items() if k != "marks"} for r in chunk]
+                store.insert("story_audio", stripped, on_conflict="date,section,rank,voice")
+            else:
+                raise
+
+
 async def voice_scripts(
     store,
     scripts: list[dict],
@@ -495,13 +564,13 @@ async def voice_scripts(
     deadline: float | None = None,
     cfg=None,
 ) -> list[dict]:
-    """Voice one narrator's (or duo pair's) stories with overlapped background uploads."""
+    """Voice one narrator's (or duo pair's) stories with overlapped LLM, TTS, and uploads."""
     existing = {(r["section"], r["rank"]): r for r in store.select(
         "story_audio", {"date": f"eq.{day}", "voice": f"eq.{voice}"})}
     existing_by_url = {r["url"]: r for r in existing.values() if r.get("url")}
     is_duo = "+" in voice
     duo_voices: tuple[str, str] | None = None
-    duo_names: tuple[str, str] = ("Matthew", "Kelly")
+    duo_names: tuple[str, str] = ("Vatzy", "Mina")
     if is_duo:
         parts = [p.strip() for p in voice.split("+") if p.strip()]
         if len(parts) >= 2:
@@ -514,6 +583,7 @@ async def voice_scripts(
     prev_format_by_sec: dict[str, str] = {}
     prev_dialogue_by_sec: dict[str, Any] = {}
     prefetched_dialogues: dict[tuple[str, int], Any] = {}
+    section_tasks: dict[str, asyncio.Task] = {}
 
     if duo_voices and getattr(cfg, "podcast_batch_dialogues", False):
         from . import podcast
@@ -535,17 +605,22 @@ async def voice_scripts(
                 by_sec.setdefault(sec, []).append(story)
             seen_prev_by_sec[sec] = story
 
+        llm_sem = asyncio.Semaphore(max(1, int(getattr(cfg, "agy_concurrency", 4) or 4)))
+
+        async def _generate_section(sec_stories: list[dict], init_prev: dict | None) -> dict[tuple[str, int], Any]:
+            async with llm_sem:
+                dlgs = await asyncio.to_thread(
+                    podcast.generate_section_dialogues,
+                    cfg,
+                    sec_stories,
+                    duo_names,
+                    force=force,
+                    initial_previous_story=init_prev,
+                )
+                return {(st["section"], st["rank"]): dlg for st, dlg in zip(sec_stories, dlgs)}
+
         for sec, sec_stories in by_sec.items():
-            dlgs = await asyncio.to_thread(
-                podcast.generate_section_dialogues,
-                cfg,
-                sec_stories,
-                duo_names,
-                force=force,
-                initial_previous_story=init_prev_by_sec.get(sec),
-            )
-            for st, dlg in zip(sec_stories, dlgs):
-                prefetched_dialogues[(st["section"], st["rank"])] = dlg
+            section_tasks[sec] = asyncio.create_task(_generate_section(sec_stories, init_prev_by_sec.get(sec)))
 
     def raise_if_publishing_failed() -> None:
         for task in publishing:
@@ -582,6 +657,21 @@ async def voice_scripts(
                     raise DeadlineReached(f"ran out of time at {story['section']} #{story['rank']}")
                 if duo_voices:
                     from . import podcast
+                    pending_sec = section_tasks.pop(sec_key, None)
+                    if pending_sec is not None:
+                        sec_map = await pending_sec
+                        prefetched_dialogues.update(sec_map)
+                        if sec_map:
+                            try:
+                                await podcast.prefetch_section_turn_audio(
+                                    client,
+                                    base,
+                                    list(sec_map.values()),
+                                    duo_voices,
+                                    cache_dir=getattr(cfg, "cache_dir", None),
+                                )
+                            except Exception as exc:  # noqa: BLE001 — fall back to per-turn synth
+                                log.debug("Section batch turn prefetch skipped (%s): %s", sec_key, exc)
                     dialogue = prefetched_dialogues.get((story["section"], story["rank"]))
                     if dialogue is None:
                         dialogue = await asyncio.to_thread(
@@ -613,12 +703,19 @@ async def voice_scripts(
                 log.info("[%s %s #%s] %s — %.1fs", voice_name(voice), story["section"], story["rank"],
                          story["title"][:60], duration)
         except Exception:
+            for task in section_tasks.values():
+                task.cancel()
+            if section_tasks:
+                await asyncio.gather(*section_tasks.values(), return_exceptions=True)
             await asyncio.gather(*publishing, return_exceptions=True)
             raise
+        if section_tasks:
+            for res in await asyncio.gather(*section_tasks.values(), return_exceptions=True):
+                if isinstance(res, dict):
+                    prefetched_dialogues.update(res)
         await asyncio.gather(*publishing)
 
-    for row in rows:
-        upsert_story_audio(store, row)
+    upsert_story_audio_batch(store, rows)
     current_keys = {(r["section"], r["rank"]) for r in rows}
     built_sections = {s["section"] for s in scripts}
     stale_ranks = {(sec, rk) for (sec, rk) in existing.keys() if sec in built_sections} - current_keys

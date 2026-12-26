@@ -151,16 +151,16 @@ export const store = {
 };
 
 /**
- * The narrators the pack records (app/storypack.py). Matthew and Kelly are the hosts; either can
+ * The narrators the pack records (app/storypack.py). Vatzy and Mina are the hosts; either can
  * also read solo.
  */
 export const BUILTIN_VOICES = [
-  { id: 'matthew_reference', name: 'Matthew', gender: 'male', desc: 'Calm American newsreader', style: 'Conversational', icon: 'mic', builtin: true },
-  { id: 'kelly_reference', name: 'Kelly', gender: 'female', desc: 'Engaging American newsreader', style: 'Clear & Engaging', icon: 'mic', builtin: true },
+  { id: 'vatzy_reference', name: 'Vatzy', gender: 'male', desc: 'Warm, grounded host', style: 'Conversational', icon: 'mic', builtin: true },
+  { id: 'mina_reference', name: 'Mina', gender: 'female', desc: 'Lively, sharp host', style: 'Clear & Engaging', icon: 'mic', builtin: true },
 ];
 
 /** The narrator a new visitor hears first. */
-export const DEFAULT_VOICE_ID = 'matthew_reference';
+export const DEFAULT_VOICE_ID = 'vatzy_reference';
 
 export function getCustomVoices() {
   return store.get('custom_voices', []);
@@ -344,8 +344,7 @@ async function userId() {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let cachedPublicPack = null;
-let cachedPublicPackAt = 0;
+const cachedPublicPacks = new Map();
 const inflightPacks = new Map();
 
 const isPack = (obj) => Boolean(obj && (obj.story_audio || obj.rows || obj.briefing));
@@ -394,29 +393,32 @@ export async function firstPack(urls, { hedgeMs = 1500 } = {}) {
   return null;
 }
 
-export async function publicPack(date = null) {
+export async function publicPack(date = null, edition = null) {
   const now = Date.now();
-  if (cachedPublicPack && now - cachedPublicPackAt < 60000) {
-    const cachedDate = cachedPublicPack.date || cachedPublicPack.briefing?.date || '';
+  const validEd = edition && ['ca', 'us', 'in'].includes(edition) ? edition : null;
+  const key = `${validEd || 'all'}:${date || ''}`;
+  const cached = cachedPublicPacks.get(key);
+  if (cached && now - cached.at < 60000) {
+    const cachedDate = cached.data.date || cached.data.briefing?.date || '';
     if (!date || !cachedDate || cachedDate === date) {
-      return cachedPublicPack;
+      return cached.data;
     }
   }
   // Callers at boot often ask at the same moment; share one download instead of starting several.
-  const key = date || '';
   if (inflightPacks.has(key)) return inflightPacks.get(key);
 
   const bucket = Math.floor(now / 60000);
   const base = `${SUPABASE_URL}/storage/v1/object/public/briefings/showcase`;
   const urls = [];
+  if (validEd && date) urls.push(`${base}/pack-${validEd}-${date}.json?t=${bucket}`);
+  if (validEd) urls.push(`${base}/pack-${validEd}.json?t=${bucket}`);
   if (date) urls.push(`${base}/pack-${date}.json?t=${bucket}`);
   urls.push(`${base}/pack.json?t=${bucket}`);
   urls.push(`${base}/sample.json?t=${bucket}`);
 
   const run = firstPack(urls).then((obj) => {
     if (obj) {
-      cachedPublicPack = obj;
-      cachedPublicPackAt = now;
+      cachedPublicPacks.set(key, { data: obj, at: now });
     }
     return obj;
   }).finally(() => inflightPacks.delete(key));
@@ -551,6 +553,28 @@ export const api = {
   async briefing(day) {
     const rows = check(await sb.from('briefings').select('data').eq('date', day).limit(1));
     return { briefing: rows[0]?.data || null };
+  },
+  /** Single-request CDN-first pack loader (avoids 3 PostgREST round-trips on boot). */
+  async storyPackFast(day, edition = null) {
+    try {
+      const pack = await publicPack(day, edition);
+      if (!pack) return null;
+      const rows = pack.story_audio || pack.rows || [];
+      if (!Array.isArray(rows) || !rows.length) return null;
+      const packDate = pack.date || pack.briefing?.date || '';
+      if (day && packDate && packDate !== day) return null;
+      if (edition === 'in' && !rows.some((r) => r.section && r.section.endsWith('_in'))) return null;
+      if (edition === 'us' && !rows.some((r) => r.section && r.section.endsWith('_us'))) return null;
+      if (edition === 'ca' && !rows.some((r) => r.section === 'top' || (r.section && !r.section.endsWith('_us') && !r.section.endsWith('_in')))) return null;
+      return {
+        date: packDate || day,
+        rows,
+        notes: pack.voice_notes || pack.notes || [],
+        podcastClips: pack.podcast_clips || [],
+      };
+    } catch {
+      return null;
+    }
   },
   /** The shared per-day clips every listener is merged from (see app/storypack.py). */
   async storyAudio(day) {

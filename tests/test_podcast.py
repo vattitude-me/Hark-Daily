@@ -20,6 +20,7 @@ SCRIPTS = [
 
 
 def _cfg(cfg, **kw):
+    kw.setdefault("podcast_include_teasers", True)
     return dataclasses.replace(cfg, podcast_enabled=True,
                                podcast_hosts=("matthew_reference", "kelly_reference"), **kw)
 
@@ -47,11 +48,11 @@ def _ok(data):
 
 # ------------------------------------------------------------------ catalogue
 def test_plan_has_variants_and_a_tease_per_present_section():
-    keys = [p.key for p in podcast.plan_pieces(SCRIPTS)]
+    keys = [p.key for p in podcast.plan_pieces(SCRIPTS, include_teasers=True)]
     assert keys.count("pod_open_1") == 1 and "pod_open_3" in keys and "pod_close_2" in keys
     assert "pod_open_ca_1" in keys
     assert "pod_tease_top" in keys and "pod_tease_ai" in keys and "pod_tease_sports" not in keys
-    tease = next(p for p in podcast.plan_pieces(SCRIPTS) if p.key == "pod_tease_top")
+    tease = next(p for p in podcast.plan_pieces(SCRIPTS, include_teasers=True) if p.key == "pod_tease_top")
     assert tease.headline == "Floods hit the east coast"  # rank 1, not rank 2
 
     # When US and India top stories are present, their regional openers are planned
@@ -59,8 +60,29 @@ def test_plan_has_variants_and_a_tease_per_present_section():
         {"section": "top_us", "rank": 1, "title": "US Headline", "summary": "US Summary"},
         {"section": "top_in", "rank": 1, "title": "India Headline", "summary": "India Summary"},
     ]
-    all_keys = [p.key for p in podcast.plan_pieces(scripts_with_all)]
+    all_keys = [p.key for p in podcast.plan_pieces(scripts_with_all, include_teasers=True)]
     assert "pod_open_us_1" in all_keys and "pod_open_in_1" in all_keys
+
+
+def test_plan_default_omits_teasers_and_ask_ai_populates_sections(cfg):
+    pieces = podcast.plan_pieces(SCRIPTS)
+    keys = [p.key for p in pieces]
+    assert not any(k.startswith("pod_tease_") for k in keys)
+    assert "pod_bridge_top" in keys and "pod_bridge_ai" in keys
+
+    seen_payloads = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen_payloads.append(json.loads(body["messages"][1]["content"]))
+        return _ok(_ai_json())(req)
+
+    c = dataclasses.replace(cfg, groq_api_key="k", groq_models=("m1",))
+    written, problems = podcast.ask_ai(c, pieces, HOSTS, "2026-10-27", client=_client(handler))
+    assert problems == []
+    assert set(seen_payloads[0]["sections"].keys()) == {"top", "ai"}
+    assert seen_payloads[0]["sections"]["top"]["headline"] == "Floods hit the east coast"
+    assert "pod_bridge_top" in written and "pod_open_1" in written
 
 
 # ------------------------------------------------------------------ validation
@@ -103,7 +125,7 @@ def test_clean_slop_purges_ai_cliches():
 
 # ------------------------------------------------------------------ templates
 def test_templates_cover_every_piece_without_ai(cfg):
-    pieces = podcast.plan_pieces(SCRIPTS)
+    pieces = podcast.plan_pieces(SCRIPTS, include_teasers=True)
     written, problems = podcast.write_pieces(cfg, pieces, HOSTS, "2026-10-27")
     assert problems == ["no AI key configured"]
     assert set(written) == {p.key for p in pieces}
@@ -121,7 +143,7 @@ def test_templates_cover_every_piece_without_ai(cfg):
 def test_ai_pieces_used_and_bad_ones_replaced(cfg):
     c = dataclasses.replace(cfg, groq_api_key="k", groq_models=("m1",))
     data = _ai_json(bridge={"top": [{"speaker": "a", "text": "http://spam"}], "ai": [{"speaker": "b", "text": "Now AI."}]})
-    written, problems = podcast.write_pieces(c, podcast.plan_pieces(SCRIPTS), HOSTS, "2026-10-27", client=_client(_ok(data)))
+    written, problems = podcast.write_pieces(c, podcast.plan_pieces(SCRIPTS, include_teasers=True), HOSTS, "2026-10-27", client=_client(_ok(data)))
     assert written["pod_open_1"].writer == "m1"
     assert written["pod_tease_ai"].writer == "m1"
     assert written["pod_bridge_ai"].writer == "m1"
@@ -184,7 +206,7 @@ def test_publishes_pieces_and_ready_marker(cfg, voice):
     rows = run(podcast.build_podcast(_cfg(cfg), store, SCRIPTS, day="2026-10-27", base="http://v"))
     keys = {r["clip_key"] for r in store.tables["podcast_clips"]}
     assert podcast.READY_KEY in keys and "pod_open_1" in keys and "pod_tease_ai" in keys
-    assert len(rows) == len(podcast.plan_pieces(SCRIPTS))
+    assert len(rows) == len(podcast.plan_pieces(SCRIPTS, include_teasers=True))
     # Both hosts speak, each with their own voice, and the audio is stored.
     assert {v for v, _ in voice} == {"matthew_reference", "kelly_reference"}
     assert all(r["audio_path"] in store.objects for r in rows)
@@ -1273,5 +1295,91 @@ def test_topic_voice_modulation_adapts_by_section_when_enabled(tmp_path, monkeyp
         assert recorded[1]["pace"] == 0.93
         assert recorded[0]["exaggeration"] < recorded[1]["exaggeration"]
         assert recorded[0]["cfg_weight"] < recorded[1]["cfg_weight"]
+
+
+def test_prefetch_section_turn_audio_populates_cache_and_reuses(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    import app.storypack as sp
+
+    monkeypatch.setenv("VOICE_BACKEND", "qwen3_mlx")
+    dialogues = [
+        podcast.StoryDialogue(
+            story_id="s1",
+            section="tech",
+            headline="Story one",
+            summary="Summary one.",
+            turns=[
+                podcast.DialogueTurn(speaker=0, text="Matthew opens story one.", purpose="lead", fact_refs=["F1"], pause_after=0.3),
+                podcast.DialogueTurn(speaker=1, text="Kelly reacts to story one.", purpose="takeaway", fact_refs=["F1"], pause_after=0.3),
+            ],
+        ),
+        podcast.StoryDialogue(
+            story_id="s2",
+            section="tech",
+            headline="Story two",
+            summary="Summary two.",
+            turns=[
+                podcast.DialogueTurn(speaker=0, text="Matthew opens story two.", purpose="lead", fact_refs=["F1"], pause_after=0.3),
+                podcast.DialogueTurn(speaker=1, text="Kelly reacts to story two.", purpose="takeaway", fact_refs=["F1"], pause_after=0.3),
+            ],
+        ),
+    ]
+
+    batch_calls = []
+
+    async def fake_batch(client, base, texts, voice, **kwargs):
+        batch_calls.append((voice, list(texts)))
+        return [(f"<wav:{voice}:{i}>".encode(), 1.5) for i in range(len(texts))]
+
+    async def unexpected_single(*args, **kwargs):
+        raise AssertionError("Single-turn synthesise should not be called after batch prefetch")
+
+    with patch.object(sp, "synthesise_batch", side_effect=fake_batch), patch.object(
+        sp, "synthesise", side_effect=unexpected_single
+    ):
+        async def run_flow():
+            async with httpx.AsyncClient() as client:
+                count = await podcast.prefetch_section_turn_audio(
+                    client, "http://voice", dialogues, ("matthew_reference", "kelly_reference"), cache_dir=tmp_path
+                )
+                assert count == 4
+                for d in dialogues:
+                    await podcast.synthesise_story_dialogue(
+                        client, "http://voice", d, ("matthew_reference", "kelly_reference"), cache_dir=tmp_path
+                    )
+
+        run(run_flow())
+
+    # 2 grouped batch calls: one for Matthew's 2 turns, one for Kelly's 2 turns.
+    assert len(batch_calls) == 2
+    assert {v for v, _ in batch_calls} == {"matthew_reference", "kelly_reference"}
+    assert all(len(ts) == 2 for _, ts in batch_calls)
+
+
+def test_mlx_voice_profiles_and_effective_pauses_adapt_by_topic(monkeypatch):
+    monkeypatch.setenv("VOICE_BACKEND", "qwen3_mlx")
+
+    sober_m = podcast.voice_profile_for_turn("politics", 0, headline="Parliament debates budget", summary="")
+    markets_m = podcast.voice_profile_for_turn("markets", 0, headline="Stocks edge higher", summary="")
+    ai_k = podcast.voice_profile_for_turn("ai", 1, headline="New open model launches", summary="")
+    sports_k = podcast.voice_profile_for_turn("sports", 1, headline="Finals set for weekend", summary="")
+
+    assert sober_m["style"] == "sober"
+    assert markets_m["style"] == ""
+    assert sober_m["pace"] < 1.0 < markets_m["pace"] < ai_k["pace"] < sports_k["pace"]
+    assert sober_m["temperature"] < markets_m["temperature"] < ai_k["temperature"] < sports_k["temperature"]
+
+    lead_turn = podcast.DialogueTurn(speaker=0, text="New chip plant opens this spring.", purpose="lead")
+    react_turn = podcast.DialogueTurn(speaker=1, text="Wait, really?", purpose="reaction")
+    sober_gap = podcast.effective_turn_pause(lead_turn, react_turn, section="politics")
+    sports_gap = podcast.effective_turn_pause(lead_turn, react_turn, section="sports")
+    assert 0.08 <= sports_gap < sober_gap <= 0.25
+
+    q_turn = podcast.DialogueTurn(speaker=0, text="Why change the schedule now?", purpose="question")
+    ctx_turn = podcast.DialogueTurn(speaker=1, text="Organizers cited travel times across regions.", purpose="context")
+    assert podcast.effective_turn_pause(q_turn, ctx_turn, section="sports") < podcast.effective_turn_pause(
+        q_turn, ctx_turn, section="politics"
+    )
+
 
 

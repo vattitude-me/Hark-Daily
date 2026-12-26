@@ -24,15 +24,18 @@ from .podcast_dialogue import (
     DialogueTurn,
     StoryDialogue,
     _dialogue_cache_path,
+    _is_mlx_backend,
     _shared_topic_terms,
     _speaker_index,
     build_story_brief,
+    effective_turn_pause,
     fallback_story_dialogue,
     format_dialogue_transcript,
     generate_section_dialogues,
     generate_story_dialogue,
     is_solo_format,
     parse_story_dialogue_payload,
+    prefetch_section_turn_audio,
     select_story_format,
     select_story_lead,
     solo_host_index,
@@ -139,8 +142,8 @@ def _clip_summary(raw: str, limit: int = 300) -> str:
     return cleaned
 
 
-def plan_pieces(scripts: list[dict]) -> list[Piece]:
-    """The pieces the day needs: variants of open/close plus a tease and bridge per section."""
+def plan_pieces(scripts: list[dict], *, include_teasers: bool = False) -> list[Piece]:
+    """The pieces the day needs: variants of open/close plus a bridge (and optional tease) per section."""
     pieces = [Piece(piece_key("open", i + 1), "open") for i in range(OPEN_VARIANTS)]
     top: dict[str, dict] = {}
     for s in scripts:
@@ -157,8 +160,10 @@ def plan_pieces(scripts: list[dict]) -> list[Piece]:
 
     for sec, story in top.items():
         headline = _clean(story.get("title", ""))
-        pieces.append(Piece(piece_key("tease", sec), "tease", sec, headline, _clip_summary(story.get("summary", ""))))
-        pieces.append(Piece(piece_key("bridge", sec), "bridge", sec, headline))
+        summary = _clip_summary(story.get("summary", ""))
+        if include_teasers:
+            pieces.append(Piece(piece_key("tease", sec), "tease", sec, headline, summary))
+        pieces.append(Piece(piece_key("bridge", sec), "bridge", sec, headline, summary))
     pieces += [Piece(piece_key("close", i + 1), "close") for i in range(CLOSE_VARIANTS)]
     return pieces
 
@@ -183,7 +188,7 @@ def template_piece(piece: Piece, hosts: tuple[str, str]) -> Written:
 
 
 def _collect(data: dict, pieces: list[Piece], model: str,
-             hosts: tuple[str, str] = ("Matthew", "Kelly")) -> dict[str, Written]:
+             hosts: tuple[str, str] = ("Vatzy", "Mina")) -> dict[str, Written]:
     out: dict[str, Written] = {}
     for p in pieces:
         if p.kind.startswith("open_"):
@@ -218,15 +223,16 @@ def ask_ai(cfg, pieces: list[Piece], hosts: tuple[str, str], day: str, *,
     if not models:
         return {}, ["no AI key configured"]
 
-    sections = {
-        p.section: {
-            "title": topics.ALL_SECTIONS[p.section]["title"],
-            "tone": TONE.get(topics.base_section(p.section), "neutral"),
-            "headline": p.headline,
-            "summary": p.summary,
-        }
-        for p in pieces if p.kind == "tease"
-    }
+    sections: dict[str, dict] = {}
+    for p in pieces:
+        if p.kind in ("tease", "bridge") and p.section:
+            if p.section not in sections or p.kind == "tease":
+                sections[p.section] = {
+                    "title": topics.ALL_SECTIONS[p.section]["title"],
+                    "tone": TONE.get(topics.base_section(p.section), "neutral"),
+                    "headline": p.headline,
+                    "summary": p.summary,
+                }
     payload: dict = {
         "date": day,
         "sections": sections,
@@ -324,7 +330,8 @@ async def build_podcast(cfg, store, scripts: list[dict], *, day: str, base: str,
     names = (storypack.voice_name(pair[0]).split()[0], storypack.voice_name(pair[1]).split()[0])
 
     yesterdays_opening = fetch_yesterdays_opening(store, day, hosts_id)
-    pieces = plan_pieces(scripts)
+    include_teasers = bool(getattr(cfg, "podcast_include_teasers", False))
+    pieces = plan_pieces(scripts, include_teasers=include_teasers)
     written, problems = await asyncio.to_thread(
         write_pieces, cfg, pieces, names, day, client=client, yesterdays_opening=yesterdays_opening
     )
@@ -346,15 +353,24 @@ async def build_podcast(cfg, store, scripts: list[dict], *, day: str, base: str,
                 raw_turns: list[tuple[bytes, float, float]] = []
                 use_mod = topic_modulation_enabled()
                 piece_sec = p.section or ("top" if p.kind.startswith("open") else "markets")
+                is_mlx = _is_mlx_backend()
+                default_gap = 0.26 if (p.kind.startswith("open") or topics.base_section(piece_sec) in SOBER_SECTIONS) else 0.20
+                turn_gap = default_gap if is_mlx else 0.35
                 for who, line in w.turns:
                     clean_line = strip_speaker_prefix(line, names) or line
-                    mod_kwargs = (
-                        voice_profile_for_turn(piece_sec, who, headline=p.headline, summary=p.summary)
-                        if use_mod
-                        else {}
-                    )
-                    raw_audio, seconds = await storypack.synthesise(http, base, clean_line, pair[who], **mod_kwargs)
-                    raw_turns.append((raw_audio, seconds, 0.35))
+                    if use_mod:
+                        profile = voice_profile_for_turn(piece_sec, who, headline=p.headline, summary=p.summary)
+                        if is_mlx:
+                            mod_kwargs = {
+                                k: v for k, v in profile.items()
+                                if k in {"pace", "temperature", "top_p", "repetition_penalty", "style"} and v != ""
+                            }
+                        else:
+                            mod_kwargs = profile
+                    else:
+                        mod_kwargs = {}
+                    raw_audio, seconds = await storypack.synthesise(http, base, clean_line, pair[who], fmt="wav", **mod_kwargs)
+                    raw_turns.append((raw_audio, seconds, turn_gap))
                 data, total, _ = await asyncio.to_thread(stitch_turn_audio, raw_turns)
                 path = f"podcast/{day}/{p.key}-{hosts_id.replace('+', '__')}-{hashlib.sha256(data).hexdigest()[:8]}.mp3"
                 await asyncio.to_thread(storypack._publish_audio_file, store, path, data)

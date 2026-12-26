@@ -3959,6 +3959,7 @@ body.playing .clean-eq-bar-3 { animation: eqPulse3 .9s ease-in-out infinite alte
   font-weight: 500;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }
+.clean-sentences .w.clean-dialogue-turn.turn-mina.now,
 .clean-sentences .w.clean-dialogue-turn.turn-kelly.now {
   background: rgba(45, 212, 191, 0.14);
   border-left-color: #2DD4BF;
@@ -3979,6 +3980,7 @@ body.playing .clean-eq-bar-3 { animation: eqPulse3 .9s ease-in-out infinite alte
   color: #FCD34D;
   border: 1px solid rgba(245, 158, 11, 0.38);
 }
+.clean-turn-speaker.speaker-mina,
 .clean-turn-speaker.speaker-kelly {
   background: rgba(45, 212, 191, 0.18);
   color: #5EEAD4;

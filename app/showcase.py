@@ -126,6 +126,52 @@ def _load_showcase_data(cfg, store, day: str | None, voice: str | None,
     return resolved_day, resolved_voice, payload
 
 
+def _podcast_clips_for_edition(all_podcast: list[dict], edition: str, edition_sections: set[str]) -> list[dict]:
+    """Filter podcast banter rows to those needed by a single regional edition."""
+    regional_open = f"pod_open_{edition}"
+    other_opens = {f"pod_open_{ed}" for ed in topics.EDITION_SECTIONS if ed != edition}
+    out: list[dict] = []
+    for clip in all_podcast:
+        key = str(clip.get("clip_key") or "")
+        if key == "podcast_ready" or key.startswith("pod_close_"):
+            out.append(clip)
+        elif key.startswith(regional_open) and (len(key) == len(regional_open) or key[len(regional_open)] == "_"):
+            out.append(clip)
+        elif key.startswith("pod_open_"):
+            if not any(key == op or key.startswith(f"{op}_") for op in other_opens):
+                out.append(clip)
+        elif key.startswith("pod_bridge_"):
+            sec = key[len("pod_bridge_"):]
+            if sec in edition_sections or sec in {topics.base_section(s) for s in edition_sections}:
+                out.append(clip)
+        elif key.startswith("pod_tease_"):
+            sec = key[len("pod_tease_"):]
+            if sec in edition_sections or sec in {topics.base_section(s) for s in edition_sections}:
+                out.append(clip)
+    return out
+
+
+def edition_pack_payload(
+    *,
+    day: str,
+    edition: str,
+    all_rows: list[dict],
+    all_notes: list[dict],
+    all_podcast: list[dict],
+) -> dict:
+    """Build a compact single-edition CDN manifest containing only that edition's rows."""
+    sec_set = set(topics.EDITION_SECTIONS.get(edition, []))
+    ed_rows = [r for r in all_rows if r.get("section") in sec_set]
+    ed_podcast = _podcast_clips_for_edition(all_podcast, edition, sec_set)
+    return {
+        "date": day,
+        "edition": edition,
+        "story_audio": ed_rows,
+        "voice_notes": all_notes,
+        "podcast_clips": ed_podcast,
+    }
+
+
 async def publish_showcase(
     cfg,
     store,
@@ -135,7 +181,7 @@ async def publish_showcase(
     sections: tuple[str, ...] = SHOWCASE_SECTIONS,
     per_section: int = SHOWCASE_PER_SECTION,
 ) -> dict:
-    """Publish the public sample of the day's pack for the landing page and guest apps."""
+    """Publish the public sample and compact per-edition CDN manifests for fast boot."""
     day, voice, payload = _load_showcase_data(cfg, store, day, voice, sections, per_section)
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     store.upload(showcase_key(voice), body, content_type="application/json", cache="max-age=300")
@@ -152,6 +198,44 @@ async def publish_showcase(
             ).encode()
             store.upload("showcase/pack.json", pack_body, content_type="application/json", cache="max-age=300")
             store.upload(f"showcase/pack-{day}.json", pack_body, content_type="application/json", cache="max-age=300")
+
+            for ed in topics.EDITION_SECTIONS:
+                ed_payload = edition_pack_payload(
+                    day=day, edition=ed, all_rows=all_rows, all_notes=all_notes, all_podcast=all_podcast,
+                )
+                if ed_payload["story_audio"]:
+                    ed_body = json.dumps(ed_payload, ensure_ascii=False, separators=(",", ":")).encode()
+                    store.upload(f"showcase/pack-{ed}.json", ed_body, content_type="application/json", cache="max-age=300")
+                    store.upload(f"showcase/pack-{ed}-{day}.json", ed_body, content_type="application/json", cache="max-age=300")
+
+            # Publish compact recent-dates index so archive dropdown avoids DB round-trips.
+            try:
+                date_rows = store.select(
+                    "story_audio",
+                    {"select": "date,section", "order": "date.desc", "limit": "600"},
+                )
+                dates_all: set[str] = set()
+                by_ed: dict[str, set[str]] = {ed: set() for ed in topics.EDITION_SECTIONS}
+                for dr in date_rows:
+                    d = dr.get("date")
+                    sec = dr.get("section")
+                    if not d:
+                        continue
+                    dates_all.add(d)
+                    for ed, secs in topics.EDITION_SECTIONS.items():
+                        if sec in secs:
+                            by_ed[ed].add(d)
+                dates_body = json.dumps(
+                    {
+                        "dates": sorted(dates_all, reverse=True),
+                        "by_edition": {ed: sorted(ds, reverse=True) for ed, ds in by_ed.items()},
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode()
+                store.upload("showcase/dates.json", dates_body, content_type="application/json", cache="max-age=300")
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Could not publish showcase dates index: %s", exc)
     except Exception as exc:  # noqa: BLE001
         log.debug("Could not publish full guest pack manifest: %s", exc)
     log.info("Published the landing sample: %d clips, %.1fs",

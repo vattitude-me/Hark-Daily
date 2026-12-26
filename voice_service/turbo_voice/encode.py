@@ -11,6 +11,7 @@ ffmpeg, which the GPU image already ships.
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 
@@ -18,7 +19,7 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-MP3_BITRATE = 64  # kbps, mono speech
+MP3_BITRATE = int(os.getenv("AUDIO_BITRATE", "80"))  # kbps, mono speech
 
 
 def to_mp3(samples: np.ndarray, rate: int, bitrate: int = MP3_BITRATE) -> bytes:

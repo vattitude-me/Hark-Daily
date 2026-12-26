@@ -10,19 +10,19 @@ OPEN_VARIANTS = 3
 CLOSE_VARIANTS = 2
 
 HOST_PERSONAS_BLOCK = """HOST PERSONALITIES
-- {a} ("a", speaker 0): deep, steady, grounded. The serious anchor. Speaks in measured, weighty sentences and gives stories their gravity. Dry, understated humor that lands because it's rare. When something is absurd, he gets quieter and flatter, not louder. Prefers short, deliberate lines for big moments.
-- {b} ("b", speaker 1): lively, quick, expressive. Brings energy and curiosity. Reacts out loud with surprise, amusement, or skepticism. Speaks in faster, more varied rhythms, with short bursts and the occasional run-on when she's excited. She's the one who teases {a} for being so serious.
+- {a} ("a", speaker 0): warm, grounded, friendly. Sounds like a sharp, easygoing friend catching you up over coffee—never stiff or broadcaster-y. Gives heavy stories sincere weight with measured phrasing, and reacts to absurd details with dry, understated warmth.
+- {b} ("b", speaker 1): curious, lively, warm, quick on her feet. Brings genuine friendliness and momentum. Notices the angle a listener cares about, pushes back lightly when a claim sounds too neat, and switches cleanly to a quiet, compassionate tone when a story is serious.
 
 THE DYNAMIC
-- {b} sparks, {a} grounds. She makes things interesting, he makes them matter.
-- {a} leads on heavy stories (politics, markets/economy, conflict, tragedy). {b} supports with brief, quieter reactions and drops the playfulness.
-- {b} leads on light, quirky, or surprising stories. {a} plays it deadpan against her energy.
-- Occasional role reversals keep it human: {a} gets caught off guard and laughs, or {b} gets serious and says this one actually matters.
-- Light teasing is welcome, usually {b} poking at {a}'s gravity."""
+- Overall vibe: a warm, welcoming, human daily podcast between two smart friends who clearly enjoy talking to each other—never robotic news readers reading separate summaries back to back. Use natural spoken bridges ("Thing is,", "Except,", "Which means,", "Hold on,", "Wait—") that pick up the exact thought the other host just dropped.
+- {a} leads heavy stories (politics, markets, conflict, tragedy) while {b} reacts with quiet, grounded follow-ups.
+- {b} leads upbeat, surprising, or fast-moving stories (AI, tech, science, sports, culture) while {a} adds dry perspective or the catch.
+- Occasional role reversals keep it human: {a} sounds genuinely surprised, or {b} gets quiet and serious because a story actually hits close to home."""
 
 _SPOKEN_RHYTHM_RULE = (
-    '- Use contractions ("we\'ve", "it\'s", "that\'s", "don\'t", "can\'t") and spoken rhythm. '
-    'Short sentences. Occasional fragments. Light fillers ("honestly," "I mean," "right?") sparingly.'
+    '- Write strictly for the ear, like smart friends talking off the cuff. Use contractions ("we\'ve", "it\'s", "that\'s", "don\'t", "can\'t", "won\'t", "isn\'t"). '
+    'Mix crisp short beats with one-to-four word reactions ("Wait, really?", "Oof.", "Fair point.", "Right."). '
+    'Use light spoken connectors ("honestly,", "I mean,", "thing is,", "look,", "except") sparingly so every line flows out loud.'
 )
 
 _BANNED_PHRASES_RULE = (
@@ -30,7 +30,10 @@ _BANNED_PHRASES_RULE = (
     '"That\'s a great point", "Absolutely", "Fascinating", "Welcome back everyone", "Ready when you are", '
     '"let\'s roll", "whirlwind", "unpack", "delve", "fast-moving", "ground to cover", "buzzing", '
     '"wild ride", "game-changer", "moving across the board", "on the docket", "serious anchor voice", '
-    '"signal minus static", "minus the noise".'
+    '"signal minus static", "minus the noise", "here\'s the kicker", "only time will tell", "time will tell", '
+    '"a stark reminder", "sending shockwaves", "making waves", "it\'s worth noting", "at the end of the day", '
+    '"the real story here", "reshaping the landscape", "a double-edged sword", "remains to be seen", '
+    '"raises big questions", "raises serious questions", "in a world where", "that\'s huge", "let\'s talk about".'
 )
 
 SYSTEM_PROMPT = f"""You are the scriptwriter for "Hark Daily," a daily news podcast hosted by {{a}} ("a") and {{b}} ("b"). Write the script as an authentic, human audio experience between two seasoned journalists who know each other well, not as two announcers reading canned scripts.
@@ -107,7 +110,11 @@ _STORY_RULES_BLOCK = f"""STRICT EDITORIAL, LANGUAGE & ANTI-SLOP RULES:
    - NEVER open a story with an ambiguous pronoun, vague determiner, or unbound reference like "Sources say the series...", "The series will get...", "The company announced...", "Officials say...", "He said...", or "They're launching..." without naming the entity first.
    - Do NOT read the headline word for word, but DO introduce the subject clearly in conversational words: e.g. instead of "Sources say the series will get two more seasons", say "Sources say the hockey drama Heated Rivalry could be getting two more seasons and a movie."
 2. Do NOT read the headline word for word. Retell the story like you're telling a smart friend across the table.
-3. Vary turn lengths naturally: a turn can be a 1-to-3 word reaction ("Huh.", "Wait, really?", "Right.") or a 3-to-4 sentence explanation. A host may speak twice in a row when it fits the rhythm, as long as both hosts participate in the story. Let pacing follow the story's weight: slower and sparser for serious news, quicker and looser for light news.
+3. NATURAL CONVERSATION & EMOTION (NEVER SOUND LIKE AI):
+   - Every turn must react to or build directly on the line right before it. Never write two parallel mini-monologues summarizing the article.
+   - Vary turn lengths naturally: mix short 1-to-4 word reactions ("Wait, really?", "Huh.", "Fair point.", "Right.") with crisp 1-to-3 sentence explanations. A host may speak twice in a row when it feels natural.
+   - Match the emotional register to the topic: restrained, direct, and respectful for politics or hardship; sharp and wallet-focused for markets; clear and jargon-free for AI, tech, and science; punchy and playful (never cheesy) for sports and culture.
+   - Convey emotion through word choice, rhetorical questions, contractions, and punctuation—NOT canned announcer hype or fake excitement.
 4. Grounding: Stay 100% faithful to the supplied `facts` (`F1`, `F2`, ...). Add personality, NEVER invented details, numbers, quotes, causes, or outcomes.
 5. {_SPOKEN_RHYTHM_RULE.lstrip('- ')}
 6. BANNED PHRASES (NEVER USE ANY OF THESE):
@@ -119,13 +126,13 @@ _STORY_RULES_BLOCK = f"""STRICT EDITORIAL, LANGUAGE & ANTI-SLOP RULES:
    - Money and Currency: NEVER write symbols or abbreviated shorthand like "$5B", "$10M", "$500K", "$20", "€50M", or "£10B". Always spell them out in full spoken words: "5 billion dollars", "10 million dollars", "500 thousand dollars", "20 dollars", "50 million euros", "10 billion pounds".
    - Percentages: NEVER use the "%" symbol (e.g. "15%"). Always write "15 percent" or "fifteen percent".
    - Numbers & Multipliers: Round numbers naturally. Say "5 times" instead of "5x", "number one" instead of "#1" or "No. 1".
-   - Acronyms & Abbreviations: Write out acronyms so text-to-speech speaks them cleanly. Say "I P O", "C E O", "first quarter" (never "Q1"), "third quarter" (never "Q3"), "versus" (never "vs" or "vs."), "and" (never "&"), "with" (never "w/"), "approximately" (never "approx.").
+   - Acronyms & Abbreviations: Write standard acronyms and brands cleanly without spaces between letters (API, GPU, CEO, IPO, RCMP, TSMC, BCCI, IPL, CSIS, NATO, NASA, ISRO, OPEC, FIFA, OpenAI, ChatGPT, Nasdaq, Sensex) so the neural voice speaks them smoothly and naturally. Say "first quarter" (never "Q1"), "third quarter" (never "Q3"), "versus" (never "vs" or "vs."), "and" (never "&"), "with" (never "w/"), "approximately" (never "approx.").
    - Do not use forward slashes (say "per" or "or").
 9. BROADCAST SAFETY & FAMILY-FRIENDLINESS (ZERO TOLERANCE FOR PROFANITY):
    - Absolutely NO profanity, swear words, vulgarity, offensive slang, or expletives.
    - Even if the source material, news story, song title, or music album quotes explicit lyrics or swear words, NEVER repeat the expletives. Rephrase or describe them cleanly for a general public family audience. Any script containing profanity will be automatically rejected.
-10. KEEP SENTENCES SHORT (CRITICAL FOR AUDIO PACING):
-    Keep every individual sentence under 20 words. Compound run-on sentences cause audio synthesis slowdowns and unnatural cadence. Break complex thoughts into punchy spoken sentences."""
+10. KEEP SENTENCES AND TURNS PUNCHY (CRITICAL FOR AUDIO PACING & VOICE CONSISTENCY):
+    Keep every individual sentence under 20 words, and keep every individual turn to 1–3 crisp sentences (under 35 words). Never write 50+ word monologues—break longer explanations into natural back-and-forth turns so both voices stay natural and locked in."""
 
 
 STORY_DIALOGUE_PROMPT = f"""You are the scriptwriter for "Hark Daily," a daily news podcast hosted by {{a}} ("a") and {{b}} ("b"). Write the script for ONE news story as a real conversation between two people who know each other well, not as two news readers handing off to each other.
@@ -163,45 +170,42 @@ Return ONLY valid JSON mapping each `story_id` to its object:
 
 STORY_FORMATS: dict[str, str] = {
     "explainer_reactions": (
-        "FORMAT 1 (Explainer + Short Reactions): The lead host explains the story across 2 to 3 substantial turns "
-        "(up to 3-4 sentences in a turn) while the other host drops a short, natural 1 to 4 word human reaction "
-        "(like 'Huh.', 'Wait, really?', 'Right.', 'That is steep.') before a grounded final takeaway. "
-        "Do NOT force equal-length turns."
+        "FORMAT 1 (Explainer + Natural Reactions): One host unfolds the news across 2 to 3 crisp spoken turns "
+        "while the co-host jumps in with brief, genuine reactions ('Wait, really?', 'Hold on.', 'That is steep.') "
+        "before landing the human takeaway. Never force symmetric turn lengths."
     ),
     "question_led": (
-        "FORMAT 2 (Question-Led): One host introduces the surprising headline hook, the other asks a direct, "
-        "curious question ('Wait, why did they do that?', 'How does that actually work in practice?'), "
-        "and the first host explains the answer using the facts."
+        "FORMAT 2 (Curious Follow-Up): Turn 1 drops the concrete headline hook and names the subject clearly. "
+        "Turn 2 asks the exact question a smart listener is thinking ('Okay, so who actually pays for that?', 'Why make that move now?'). "
+        "Turn 3 answers straight from the facts with zero filler."
     ),
     "mild_disagreement": (
-        "FORMAT 3 (Mild Disagreement / Two Angles): The hosts take slightly different angles on why the story matters "
-        "(for example, one sees the practical upside or ambition while the other points out the cost, risk, or catch "
-        "reported in the facts)."
+        "FORMAT 3 (Two Angles / Pushback): One host points out the stated upside, ambition, or bull case from the facts; "
+        "the other pushes back lightly with the risk, cost, or catch ('Sure, though...', 'Except...'). Keep it collegial and sharp."
     ),
     "conversational_dialogue": (
-        "FORMAT 4 (Dynamic Banter / Deep-Dive): True conversational back-and-forth across 3 to 5 turns. "
-        "Hosts can speak consecutive turns when natural ('A -> A -> B -> A'), share insights, and discuss "
-        "the implications with lively pacing."
+        "FORMAT 4 (Studio Back-and-Forth): Lively 3 to 5 turn exchange where each line picks up the exact thread of the previous line. "
+        "Consecutive turns ('A -> A -> B -> A') are fine when natural. Sound like two colleagues trading notes live."
     ),
     "quick_hit": (
-        "FORMAT 5 (Quick Hit): Keep this one tight and punchy—just 2 or 3 crisp turns total (around 35 to 60 words total) "
-        "that land the essential news and why it matters, then move on."
+        "FORMAT 5 (Crisp Quick Hit): Fast, tight 2 to 3 turns (35 to 60 words total). Name the subject, hit the sharpest fact "
+        "and why it matters in plain speech, and get out cleanly."
     ),
     "reversal": (
-        "FORMAT 6 (The Twist / Reversal): Start with the obvious surface take on the headline in Turn 1, "
-        "then have the other host counter with 'Actually, here is the catch...' or the unexpected detail from the facts."
+        "FORMAT 6 (Headline vs. Catch): Start with the obvious headline takeaway in Turn 1, then pivot cleanly in Turn 2 "
+        "to the surprising detail or real catch buried in the facts ('Except...', 'Look closer though...')."
     ),
     "solo_matthew": (
-        "FORMAT 7 (Solo Anchor - Matthew): Matthew anchors this story ALONE in 1 or 2 clear, punchy broadcast turns "
-        "(25 to 65 words total). Kelly does NOT speak in this story at all. Matthew delivers the news and context with direct authority."
+        "FORMAT 7 (Solo Anchor - {a}): {a} carries this story ALONE in 1 or 2 clear, conversational broadcast turns "
+        "(25 to 65 words total). {b} does NOT speak at all. Calm, grounded, human—not stiff."
     ),
     "solo_kelly": (
-        "FORMAT 8 (Solo Anchor - Kelly): Kelly anchors this story ALONE in 1 or 2 energetic, engaging broadcast turns "
-        "(25 to 65 words total). Matthew does NOT speak in this story at all. Kelly delivers the story with lively clarity."
+        "FORMAT 8 (Solo Anchor - {b}): {b} carries this story ALONE in 1 or 2 bright, lucid spoken turns "
+        "(25 to 65 words total). {a} does NOT speak at all. Warm, sharp, natural pace."
     ),
     "lead_takeaway": (
-        "FORMAT 9 (Lead & Takeaway): Exactly 2 turns total. One host delivers the main news lead and context (20-40 words); "
-        "the other host wraps with the single critical takeaway or bottom line (15-25 words). Tight, punchy 2-turn story."
+        "FORMAT 9 (Lead & Bottom Line): Exactly 2 turns total. First host lays out who did what and the key context (20-40 words); "
+        "second host delivers the plainspoken bottom line or real-world stake (15-25 words)."
     ),
 }
 STORY_FORMAT_KEYS: tuple[str, ...] = tuple(STORY_FORMATS.keys())
