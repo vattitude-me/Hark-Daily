@@ -141,7 +141,12 @@ _STORY_RULES_BLOCK = f"""STRICT EDITORIAL, LANGUAGE & ANTI-SLOP RULES:
    - Absolutely NO profanity, swear words, vulgarity, offensive slang, or expletives.
    - Even if the source material, news story, song title, or music album quotes explicit lyrics or swear words, NEVER repeat the expletives. Rephrase or describe them cleanly for a general public family audience. Any script containing profanity will be automatically rejected.
 10. KEEP SENTENCES AND TURNS PUNCHY (CRITICAL FOR AUDIO PACING & VOICE CONSISTENCY):
-    Keep every individual sentence under 20 words, and keep every individual turn to 1–3 crisp sentences (under 35 words). Never write 50+ word monologues—break longer explanations into natural back-and-forth turns so both voices stay natural and locked in."""
+    Keep every individual sentence under 20 words, and keep every individual turn to 1–3 crisp sentences (under 35 words). Never write 50+ word monologues—break longer explanations into natural back-and-forth turns so both voices stay natural and locked in.
+11. GO DEEPER BULLETS (the optional "deeper" field): up to 3 short bullets shown on the card for readers who want MORE than the audio.
+    - Each bullet must add NEW information the hosts did NOT say: background, a number, a named detail, or what happens next, taken only from `more_facts` (E1, E2, ...) or from facts your turns left out.
+    - NEVER repeat, rephrase, or summarize a line the hosts speak. If a bullet could be read aloud as part of the conversation, it is wrong.
+    - Each "text" is 12 to 25 words, one plain statement, not a question. Labels: "Background", "By the numbers", "Between the lines", or "What's next".
+    - If fewer than 3 facts truly add something new, return fewer bullets, or omit "deeper" entirely. Never invent anything."""
 
 
 STORY_DIALOGUE_PROMPT = f"""You are the scriptwriter for "Hark Daily," a daily news podcast hosted by {{a}} ("a") and {{b}} ("b"). Write the script for ONE news story as a real conversation between two people who know each other well, not as two news readers handing off to each other.
@@ -171,9 +176,8 @@ Return ONLY valid JSON mapping each `story_id` to its object:
   "<story_id>": {{{{
     "summary": "1-2 sentence neutral card summary (30-50 words) built strictly from that story's facts",
     "deeper": [
-      {{{{"label": "Why it matters", "text": "12-22 words grounded strictly in the facts"}}}},
-      {{{{"label": "The catch", "text": "12-22 words grounded strictly in the facts"}}}},
-      {{{{"label": "What's next", "text": "12-22 words grounded strictly in the facts"}}}}
+      {{{{"label": "Background", "text": "12-25 NEW words from more_facts that the turns do not say"}}}},
+      {{{{"label": "By the numbers", "text": "12-25 NEW words, never a repeat of a spoken line"}}}}
     ],
     "turns": [
       {{{{"speaker": "a", "purpose": "lead", "fact_refs": ["F1"], "text": "..."}}}},

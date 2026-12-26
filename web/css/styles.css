@@ -6283,9 +6283,41 @@ body.playing .clean-play-circle .clean-pause-icon {
 
 /* Native <details> disclosure for Go Deeper and Speed Check */
 .clean-deeper-details {
-  margin-top: 8px;
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-top: 4px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   padding-top: 6px;
+}
+.clean-deeper-details.hidden,
+.clean-deeper-list.hidden {
+  display: none;
+}
+.clean-deeper-details[open] {
+  flex: 1 1 0px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.clean-deeper-details[open] > .clean-deeper-summary {
+  flex: 0 0 auto;
+}
+.clean-deeper-details[open]::details-content {
+  flex: 1 1 0px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.clean-player-card:has(.clean-deeper-details[open]) .clean-teleprompter {
+  flex: 0 0 0px;
+  min-height: 0;
+  max-height: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 .clean-deeper-summary,
 .speed-check-summary {
@@ -6321,7 +6353,6 @@ details[open] > summary > .clean-deeper-chev {
   .clean-deeper-chev {
     transition: rotate 0.2s ease;
   }
-  .clean-deeper-details::details-content,
   .speed-check-details::details-content {
     interpolate-size: allow-keywords;
     overflow: clip;
@@ -6329,13 +6360,18 @@ details[open] > summary > .clean-deeper-chev {
     transition: block-size 0.26s ease-in-out, content-visibility 0.26s ease-in-out;
     transition-behavior: allow-discrete;
   }
-  .clean-deeper-details:not([open])::details-content,
   .speed-check-details:not([open])::details-content {
     block-size: 0;
   }
 }
 .clean-deeper-body {
-  padding: 6px 0 4px;
+  flex: 1 1 0px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 4px 10px 0;
 }
 .clean-deeper-list {
   margin: 0;

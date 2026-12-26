@@ -188,31 +188,73 @@ class StoryDialogue:
     deeper: list[dict[str, str]] = field(default_factory=list)
 
 
-def build_fallback_deeper(brief: dict) -> list[dict[str, str]]:
-    """Build 3 crisp, fact-grounded 'Go Deeper' bullets when LLM bullets are missing."""
-    facts = [str(f.get("fact") or "").strip() for f in (brief.get("facts") or []) if isinstance(f, dict) and f.get("fact")]
-    if not facts and brief.get("summary"):
-        facts = _split_sentences(str(brief["summary"]))
-    labels = ("Why it matters", "Key detail", "What's next")
+_DEEPER_STOP = frozenset({
+    "this", "that", "with", "from", "have", "has", "were", "been", "will", "would", "could", "their",
+    "there", "which", "about", "after", "before", "into", "over", "than", "then", "they", "them",
+    "also", "just", "more", "some", "what", "when", "while", "your", "said", "says",
+})
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 4 and w not in _DEEPER_STOP}
+
+
+def _overlap_ratio(text: str, reference: str) -> float:
+    """Share of ``text``'s content words that already appear in ``reference``."""
+    tokens = _content_tokens(text)
+    if not tokens:
+        return 0.0
+    return len(tokens & _content_tokens(reference)) / len(tokens)
+
+
+def spoken_text_of(turns) -> str:
+    """Plain spoken words of a dialogue (or a published ``[Name] ...`` script)."""
+    if isinstance(turns, str):
+        return re.sub(r"\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*", " ", turns)
+    return " ".join(strip_tags(getattr(t, "text", "") or "") for t in turns)
+
+
+_DEEPER_LABELS = ("Background", "More detail", "Also in the story")
+_DEEPER_MAX_OVERLAP = 0.55
+
+
+def build_fallback_deeper(brief: dict, spoken_text: str = "") -> list[dict[str, str]]:
+    """Fallback 'Go Deeper' bullets built ONLY from article facts the hosts did not already say.
+
+    Returns an empty list when the article offers nothing new, so the app hides the section
+    rather than echoing the audio back at the listener.
+    """
+    pool: list[str] = []
+    for f in (brief.get("extra_facts") or []):
+        if isinstance(f, dict) and f.get("fact"):
+            pool.append(str(f["fact"]))
+    facts = [str(f.get("fact") or "") for f in (brief.get("facts") or []) if isinstance(f, dict)]
+    pool.extend(facts[1:])  # F1 is the headline, which the hosts always open with
     out: list[dict[str, str]] = []
-    # Prefer body facts (F2+) before echoing the raw headline (F1)
-    ordered = facts[1:] + facts[:1] if len(facts) > 1 else facts
-    seen: set[str] = set()
-    for text in ordered:
-        clean_t = _clean(strip_tags(text))
-        if not clean_t or clean_t.lower() in seen:
+    seen: list[str] = []
+    for raw in pool:
+        text = _clean(strip_tags(raw))
+        words = len(text.split())
+        if not text or not (6 <= words <= 38) or text.endswith("?"):
             continue
-        seen.add(clean_t.lower())
-        out.append({"label": labels[len(out)], "text": clean_t})
+        if _BAD.search(text) or _PROFANITY_PATTERN.search(text):
+            continue
+        if spoken_text and _overlap_ratio(text, spoken_text) > _DEEPER_MAX_OVERLAP:
+            continue
+        if any(_overlap_ratio(text, prev) > _DEEPER_MAX_OVERLAP for prev in seen):
+            continue
+        seen.append(text)
+        out.append({"label": _DEEPER_LABELS[len(out)], "text": text})
         if len(out) >= 3:
             break
-    if not out and brief.get("headline"):
-        out.append({"label": "Why it matters", "text": _clean(str(brief["headline"]))})
     return out
 
 
-def validate_deeper(raw_deeper) -> list[dict[str, str]]:
-    """Validate optional LLM 'deeper' bullets: up to 3 clean {label, text} items."""
+def validate_deeper(raw_deeper, spoken_text: str = "") -> list[dict[str, str]]:
+    """Validate optional LLM 'deeper' bullets: up to 3 clean {label, text} items.
+
+    When ``spoken_text`` is given, bullets that merely repeat what the hosts said are dropped.
+    """
     if not isinstance(raw_deeper, list):
         return []
     out: list[dict[str, str]] = []
@@ -220,10 +262,14 @@ def validate_deeper(raw_deeper) -> list[dict[str, str]]:
         if not isinstance(item, dict):
             continue
         label = _clean(strip_tags(str(item.get("label") or ""))).strip(" :")[:32]
-        text = _clean(strip_tags(str(item.get("text") or "")))[:220]
-        if not label or not text or len(text.split()) < 4:
+        text = _clean(strip_tags(str(item.get("text") or "")))[:240]
+        if not label or not text or len(text.split()) < 4 or text.endswith("?"):
             continue
         if _BAD.search(text) or _PROFANITY_PATTERN.search(text):
+            continue
+        if spoken_text and _overlap_ratio(text, spoken_text) > _DEEPER_MAX_OVERLAP:
+            continue
+        if any(_overlap_ratio(text, prev["text"]) > _DEEPER_MAX_OVERLAP for prev in out):
             continue
         out.append({"label": label, "text": text})
         if len(out) >= 3:
@@ -261,7 +307,9 @@ def _story_dialogue_obj(
     story_format: str = "question_led",
     deeper: list[dict[str, str]] | None = None,
 ) -> StoryDialogue:
-    resolved_deeper = deeper if deeper else build_fallback_deeper(brief)
+    spoken = spoken_text_of(turns)
+    cleaned_deeper = validate_deeper(deeper, spoken) if deeper else []
+    resolved_deeper = cleaned_deeper or build_fallback_deeper(brief, spoken)
     return StoryDialogue(
         story_id=brief["story_id"],
         section=brief["section"],
@@ -296,6 +344,7 @@ def build_story_brief(story: dict) -> dict:
     seen_facts: set[str] = {head_norm, *{p.lower().rstrip(".") for p in _split_sentences(headline)}}
 
     facts: list[dict[str, str]] = []
+    extra_facts: list[dict[str, str]] = []
     if headline:
         facts.append({"id": "F1", "fact": headline if headline.endswith((".", "!", "?")) else f"{headline}."})
 
@@ -310,8 +359,13 @@ def build_story_brief(story: dict) -> dict:
         if v_norm in seen_facts:
             continue
         seen_facts.add(v_norm)
-        facts.append({"id": f"F{len(facts) + 1}", "fact": v_fact if v_fact.endswith((".", "!", "?")) else f"{v_fact}."})
-        if len(facts) >= 6:
+        fact_text = v_fact if v_fact.endswith((".", "!", "?")) else f"{v_fact}."
+        if len(facts) < 6:
+            facts.append({"id": f"F{len(facts) + 1}", "fact": fact_text})
+        elif len(extra_facts) < 8:
+            # Deeper article detail the hosts are not given: it powers the 'Go deeper' card.
+            extra_facts.append({"id": f"E{len(extra_facts) + 1}", "fact": fact_text})
+        else:
             break
 
     has_sensitive_keyword = any(kw in headline.lower() or kw in summary.lower() for kw in SOBER_KEYWORDS)
@@ -326,6 +380,7 @@ def build_story_brief(story: dict) -> dict:
         "tone": TONE.get(base_sec, "warm and informative"),
         "sober": (base_sec in SOBER_SECTIONS) or has_sensitive_keyword,
         "facts": facts,
+        "extra_facts": extra_facts,
     }
 
 
@@ -663,9 +718,8 @@ def _build_transition_instruction(brief: dict, prev_title: str, prev_lead: str, 
 
 def _dialogue_shape_instruction(fmt_key: str, hosts: tuple[str, str], lead_speaker: str, co_speaker: str) -> str:
     deeper_block = """  "deeper": [
-    {{"label": "Why it matters", "text": "12-22 words grounded strictly in the facts"}},
-    {{"label": "The catch", "text": "12-22 words grounded strictly in the facts"}},
-    {{"label": "What's next", "text": "12-22 words grounded strictly in the facts"}}
+    {"label": "Background", "text": "12-25 NEW words from more_facts that the turns do NOT say (omit the whole field if nothing new)"},
+    {"label": "By the numbers", "text": "12-25 NEW words, never a repeat of a spoken line"}
   ],"""
     if is_solo_format(fmt_key):
         idx = solo_host_index(fmt_key, hosts)
@@ -788,6 +842,7 @@ def _prepare_story_context(
     user_payload = {
         "section": brief["section_title"], "rank": brief["rank"], "story_format": fmt_key,
         "tone": brief["tone"], "source": brief["source"], "headline": brief["headline"], "facts": brief["facts"],
+        **({"more_facts": brief["extra_facts"]} if brief.get("extra_facts") else {}),
         **({"previous_story_headline": prev_title[:120]} if prev_title else {}),
         **({"prior_coverage_headline": prior_match["title"][:120]} if prior_match else {}),
     }
@@ -1042,6 +1097,7 @@ def generate_section_dialogues(
                     "source": b["source"],
                     "headline": b["headline"],
                     "facts": b["facts"],
+                    **({"more_facts": b["extra_facts"]} if b.get("extra_facts") else {}),
                     **({"previous_story_headline": c["prev_title"][:120]} if c["prev_title"] else {}),
                     **({"prior_coverage_headline": c["prior_match"]["title"][:120]} if c.get("prior_match") else {}),
                 })

@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.30] - 2026-12-26
+
+### Fixed
+- **Go Deeper now shows only genuinely new context (`app/podcast_dialogue.py`, `app/podcast_prompts.py`, `web/js/engagement.js`, `web/js/app.js`)**:
+  - Removed the script/summary sentence-splitting fallback from `resolveDeeperPoints()` so cards never echo spoken lines under "Why it matters / Key context / The takeaway".
+  - Added server- and client-side anti-echo filtering (overlap threshold `0.55`, question rejection, near-duplicate pruning) and captured extra article sentences (`E1..E8`) as `more_facts` in `build_story_brief()`.
+  - Updated `window.syncStoryEngagementUI()` to hide `#cleanDeeperDetails` when neither new bullets nor a daily poll exist, show `Go deeper · Poll` or `Daily listener poll` when applicable, and re-render cleanly when refreshed packs add `deeper` data.
+- **Prevented card clipping when Go Deeper is expanded (`web/css/styles.css`, `web/js/app.js`)**:
+  - Converted `.clean-deeper-details[open]` into a bounded flex column with scrollable `.clean-deeper-body` (`overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y`) and collapsed `.clean-teleprompter` while open so bullets and the daily listener poll remain fully readable and tappable.
+  - Restricted `::details-content` `overflow: clip` transition rules to `.speed-check-details` so they do not clip `.clean-deeper-body`, and guarded pull-to-refresh when scrolling inside `.clean-deeper-body`.
+
+### Added
+- **Zero-TTS Go Deeper backfill command (`app/deeper.py`, `app/__main__.py`)**: Added `python -m app pack --deeper-only` to fetch source articles, generate new background bullets via the LLM writer, patch `story_audio.deeper`, and republish CDN manifests without re-voicing audio.
+
+---
+
 ## [1.0.29] - 2026-12-26
 
 ### Added
