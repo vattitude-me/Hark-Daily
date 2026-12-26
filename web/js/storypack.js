@@ -203,6 +203,9 @@ export function stripHeadlineAndFiller(headline, scriptOrSummary) {
 export function pickVoice(rows, chosen) {
   const ids = (rows || []).map((r) => r.voice).filter(Boolean);
   if (!ids.length) return null;
+  if (chosen === 'matthew_reference+kelly_reference' && ids.includes('vatzy_reference+mina_reference')) {
+    return 'vatzy_reference+mina_reference';
+  }
   if (chosen && ids.includes(chosen)) return chosen;
   if (ids.includes('vatzy_reference+mina_reference')) return 'vatzy_reference+mina_reference';
   if (ids.includes('matthew_reference+kelly_reference')) return 'matthew_reference+kelly_reference';
@@ -344,9 +347,30 @@ export function storyKey(row) {
  * section bridges are added while they fit the budget, so 3 categories get a short chat and 7 do
  * not get a long one. Missing pieces are simply skipped: banter is never required for the news.
  */
-export function planPodcast(clips, sections, seed = '', edition = 'ca') {
+const PREFERRED_PODCAST_HOSTS = [
+  'vatzy_reference+mina_reference',
+  'matthew_reference+kelly_reference',
+];
+
+function pickPodcastHosts(clips, preferred = null) {
+  const readyHosts = [...new Set(
+    (clips || [])
+      .filter((c) => c.clip_key === PODCAST_READY_KEY && c.hosts)
+      .map((c) => c.hosts),
+  )];
+  if (!readyHosts.length) return null;
+  if (preferred && preferred !== 'matthew_reference+kelly_reference' && readyHosts.includes(preferred)) {
+    return preferred;
+  }
+  for (const candidate of PREFERRED_PODCAST_HOSTS) {
+    if (readyHosts.includes(candidate)) return candidate;
+  }
+  return readyHosts.sort()[0];
+}
+
+export function planPodcast(clips, sections, seed = '', edition = 'ca', preferredHosts = null) {
   const rows = clips || [];
-  const hosts = rows.filter((c) => c.clip_key === PODCAST_READY_KEY).map((c) => c.hosts).sort()[0];
+  const hosts = pickPodcastHosts(rows, preferredHosts);
   if (!hosts) return null;
   const mine = rows.filter((c) => c.hosts === hosts && c.clip_key !== PODCAST_READY_KEY && c.audio_path);
   const byKey = new Map(mine.map((c) => [c.clip_key, c]));
@@ -478,7 +502,7 @@ export function buildBriefing(rows, settings, {
   edition = 'ca',
 } = {}) {
   const isRapid = mode === 'rapid';
-  const podVoice = (podcastClips || []).find((c) => c.clip_key === PODCAST_READY_KEY)?.hosts || 'vatzy_reference+mina_reference';
+  const podVoice = pickPodcastHosts(podcastClips, voice) || 'vatzy_reference+mina_reference';
   const effectiveVoice = mode === 'podcast' ? podVoice : voice;
   const id = pickVoice(rows, effectiveVoice);
   let order;
@@ -715,7 +739,7 @@ export function buildBriefing(rows, settings, {
 
   const pod = mode === 'podcast'
     ? planPodcast(podcastClips, targetSections.filter((key) => chosen.some((r) => (r.section === key || r.section === editionSectionKey(key, edition)) && r.rank === 1)),
-      `${date}:${id || ''}`, edition)
+      `${date}:${id || ''}`, edition, effectiveVoice)
     : null;
   const isPodcast = Boolean(pod);
 
@@ -792,7 +816,7 @@ export function buildBriefing(rows, settings, {
     } else if (storyPlayed) {
       breath();
     }
-    // In podcast mode, prefer the two-host conversation clip (`matthew_reference+kelly_reference`),
+    // In podcast mode, prefer the two-host conversation clip (`vatzy_reference+mina_reference`),
     // or alternate between solo host recordings on legacy archive packs.
     let storyRow = row;
     if (isPodcast && podHosts.length > 1) {

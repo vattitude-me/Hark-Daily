@@ -191,6 +191,20 @@ async def publish_showcase(
         all_rows = store.select("story_audio", {"date": f"eq.{day}"})
         all_notes = store.select("voice_notes", {"date": f"eq.{day}"})
         all_podcast = store.select("podcast_clips", {"date": f"eq.{day}"})
+        allowed_voices = set(cfg.story_voices or ()) | ({voice} if voice else set())
+        podcast_pair = "+".join(cfg.podcast_hosts) if getattr(cfg, "podcast_hosts", None) else ""
+        allowed_hosts = allowed_voices | ({podcast_pair} if podcast_pair else set())
+        if allowed_voices:
+            filtered_rows = [r for r in all_rows if r.get("voice") in allowed_voices]
+            if filtered_rows:
+                all_rows = filtered_rows
+            filtered_notes = [n for n in all_notes if n.get("voice") in allowed_voices]
+            if filtered_notes:
+                all_notes = filtered_notes
+        if allowed_hosts:
+            filtered_podcast = [p for p in all_podcast if p.get("hosts") in allowed_hosts]
+            if filtered_podcast:
+                all_podcast = filtered_podcast
         if all_rows:
             pack_body = json.dumps(
                 {"date": day, "story_audio": all_rows, "voice_notes": all_notes, "podcast_clips": all_podcast},

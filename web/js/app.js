@@ -700,7 +700,7 @@ function setBriefingMode(mode) {
     const targetInfo = getTargetStoryInfo();
     const briefing = buildPackBriefing(rows, settings, {
       date,
-      voice: settings.voice,
+      voice: resolvePackVoice(rows, podcastClips, settings, targetInfo),
       notes,
       mode: activeMode(),
       podcastClips,
@@ -1876,6 +1876,18 @@ async function sendReport() {
   }
 }
 
+function resolvePackVoice(rows, podcastClips, settings, targetInfo) {
+  const hasVatzyMina = (rows || []).some((r) => r.voice === 'vatzy_reference+mina_reference')
+    || (podcastClips || []).some((c) => c.hosts === 'vatzy_reference+mina_reference');
+  if (activeMode() === 'podcast' || targetInfo?.script?.includes('[')) {
+    return hasVatzyMina ? 'vatzy_reference+mina_reference' : 'matthew_reference+kelly_reference';
+  }
+  if (settings?.voice === 'matthew_reference+kelly_reference' && hasVatzyMina) {
+    return 'vatzy_reference+mina_reference';
+  }
+  return settings?.voice;
+}
+
 /** The day's shared clips assembled for this listener; null when there is no pack at all.
  *
  * Today's pack may not be published yet (the nightly job hasn't run), so for today only we fall
@@ -1952,11 +1964,7 @@ async function loadStoryPack(day) {
     }
     if (!actualRows.length) return null;
 
-    const hasVatzyMina = actualRows.some((r) => r.voice === 'vatzy_reference+mina_reference')
-      || actualPodcast.some((c) => c.hosts === 'vatzy_reference+mina_reference');
-    const effectiveVoice = (activeMode() === 'podcast' || targetInfo.script?.includes('['))
-      ? (hasVatzyMina ? 'vatzy_reference+mina_reference' : 'matthew_reference+kelly_reference')
-      : settings.voice;
+    const effectiveVoice = resolvePackVoice(actualRows, actualPodcast, settings, targetInfo);
     const briefing = buildPackBriefing(actualRows, settings, {
       date,
       voice: effectiveVoice,
@@ -2136,7 +2144,7 @@ async function saveAll() {
       const targetInfo = getTargetStoryInfo();
       const briefing = buildPackBriefing(rows, settings, {
         date,
-        voice: settings.voice,
+        voice: resolvePackVoice(rows, podcastClips, settings, targetInfo),
         notes,
         mode: activeMode(),
         podcastClips,
