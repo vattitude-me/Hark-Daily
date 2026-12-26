@@ -88,7 +88,7 @@
     <p>Hark Daily turns public news stories into a daily news podcast using artificial intelligence language models and neural speech synthesis:</p>
     <ul>
       <li><b>No Personal Data in AI Prompts:</b> Your personal account details, email address, listening habits, and search history are never used to train external AI models or passed to LLM prompts. Summarization and script generation operate exclusively on public news feeds and published articles before broadcast.</li>
-      <li><b>Synthetic Voices (&ldquo;AI Duo&rdquo;):</b> All spoken audio tracks featuring &ldquo;Matthew &amp; Kelly&rdquo; (the &ldquo;AI Duo&rdquo;) and solo narrators are synthesized via automated neural text-to-speech models. No human voices are cloned without authorization, and no audio recording is ever captured from your device's microphone.</li>
+      <li><b>Synthetic Voices (&ldquo;AI Duo&rdquo;):</b> All spoken audio tracks featuring &ldquo;Vatzy &amp; Mina&rdquo; (the &ldquo;AI Duo&rdquo;) and solo narrators are synthesized via automated neural text-to-speech models. No human voices are cloned without authorization, and no audio recording is ever captured from your device's microphone.</li>
       <li><b>Publisher Attribution &amp; External Links:</b> Clicking &ldquo;Read article&rdquo; or any publisher link directs you straight to the third-party publisher's website. We are not responsible for the privacy practices, cookies, or content of those external publications.</li>
     </ul>
 
@@ -96,7 +96,7 @@
     <p>You don't need an account to use the Android app or listen to the daily showcase on the web. If you sign in (on the web, or in the app to sync), we store:</p>
     <ul>
       <li><b>Your sign-in:</b> your email address, and your name and profile picture if you use Google Sign-In.</li>
-      <li><b>Your settings:</b> the name you're greeted by, your weather city and its coordinates, your chosen narrator (e.g. Matthew &amp; Kelly, Matthew, Kelly), briefing mode (Full or Rapid), and how many stories you want per topic.</li>
+      <li><b>Your settings:</b> the name you're greeted by, your weather city and its coordinates, your chosen narrator (e.g. Vatzy &amp; Mina, Vatzy, Mina), briefing mode (Full or Rapid), and how many stories you want per topic.</li>
       <li><b>Your news links:</b> any custom feeds, sections, or source priorities you configure.</li>
       <li><b>On the web:</b> your daily briefing cache and web push notification subscriptions if you opt into morning alerts.</li>
     </ul>
@@ -109,7 +109,7 @@
     <ul>
       <li><b>News sources (CBC News, TechCrunch, BetaKit, and custom feeds)</b> receive ordinary HTTP GET requests when our pipeline reads public headlines and summary articles.</li>
       <li><b>Open-Meteo</b> receives city coordinates to return temperature and forecast conditions. No personal identifiers are sent.</li>
-      <li><b>Summarization & Voice AI:</b> Daily news scripts are summarized via Groq or Google Gemini API. Spoken briefings are synthesized once globally on our private cloud voice server running Chatterbox-Turbo / Kokoro. Audio clips are saved to static storage and shared across all listeners. Individual listeners never have their identity or playback activity sent to voice models.</li>
+      <li><b>Summarization & Voice AI:</b> Daily news scripts are summarized via Groq or Google Gemini API. Spoken briefings are synthesized once globally on our private voice server running Qwen3-TTS. Audio clips are saved to static storage and shared across all listeners. Individual listeners never have their identity or playback activity sent to voice models.</li>
       <li><b>Google Analytics:</b> Measures aggregate website traffic, search queries, and audio playback engagement on the web app (measurement ID G-8LV7D5TDT2) to help us improve performance and feature relevance. Analytics data is anonymized and never sold.</li>
       <li><b>Google</b> handles authentication when you explicitly click "Continue with Google".</li>
       <li><b>GitHub</b> hosts public release APKs and source code repositories.</li>

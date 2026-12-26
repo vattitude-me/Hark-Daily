@@ -9,10 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.0.27] - 2026-12-26
+
+### Added
+- **Qwen3-TTS MLX voice engine (`voice_service/turbo_voice/qwen_mlx.py`)**: Native Apple Silicon batched ICL cloning (`Qwen3-TTS-12Hz-1.7B-Base-8bit`, `mlx-whisper` reference transcription, 24-word ICL span cap, and automatic cosine-similarity speaker-drift guard with locked retry).
+- **Studio voice enrollment (`voice_service/scripts/prepare_voice.py`)**: Mobile EQ, denoising, de-click, interior pause tightening with 15 ms raised-cosine crossfades, and 2-pass `-16 LUFS` normalization, plus optional `styles/*_sober.wav` register routing in `/synthesize`.
+- **Per-edition showcase manifests & fast boot (`app/showcase.py`, `web/js/api.js`, `web/js/player.js`)**: Publishes `showcase/pack-{ca,us,in}.json` and `showcase/dates.json`, removes the 2.2s splash freeze, and adds LRU Blob URL audio prefetching.
+
 ### Changed
+- **Hosts renamed to Vatzy & Mina** (`vatzy_reference+mina_reference`) across backend, scripts, web UI, docs, and OG metadata (preserving legacy `matthew_reference+kelly_reference` fallback for archived packs).
+- **Pipeline speed & quality**: Default `AGY_MODEL` switched to `gemini-helium-low` with `AGY_CONCURRENCY=4`, disabled dead `pod_tease_*` clips by default, swapped broken feeds (`top_us` NPR, `markets_us` CNBC Markets, `sports_in` Indian Express), expanded news lexicon to v2.0.0 with Qwen-native acronym joining and `Poilievre` fixup, upgraded `v4` warm conversational prompts, added `-62 dBFS` studio room-tone turn stitching, and mastered clips to `-16 LUFS` / `80 kbps` MP3.
 - Switched India edition Top stories (`top_in`) from The Hindu to DD News (`ddindia.co.in` India feed with Top Stories fallback), with RSS `content:encoded` body extraction and WordPress footer stripping.
 - Rebranded as a daily news podcast. Tagline: "The day's news, in conversation." Updated the web app copy, store listing, README banner, notifications and docs.
-- Removed C-3PO from the narrator list, the default voice and the voice service. The two hosts are Matthew and Kelly, and old C-3PO packs still play.
+- Removed C-3PO from the narrator list, the default voice and the voice service. Old C-3PO packs still play.
+
+### Fixed
+- **Continuous playback hardening (`web/js/player.js`)**: Protected the actively playing `blob:` URL from LRU eviction, added automatic fallback to the direct HTTPS URL when a cached `blob:` story clip fails `play()`, skipped redundant `#audioB` double-downloads when cached in memory, and enforced unmuted output (`muted = false`, nonzero volume) across `play`/`playing` transitions.
+- Kept personal voice reference recordings (`vatzy_reference.*`, `mina_reference.*`, `vatsan_reference.*`, `styles/`, `backups/`, `*.txt`) strictly local via `.gitignore`.
 
 ---
 

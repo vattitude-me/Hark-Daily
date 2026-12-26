@@ -515,6 +515,19 @@ test('voiceNormalize and parseDialogueTurns convert financial and textual shorth
   assert.equal(turns[1].text, 'That is 15 percent growth in the third quarter versus the second quarter with 500 thousand dollars profit.');
 });
 
+test('pickVoice prioritizes vatzy_reference+mina_reference and parseDialogueTurns handles Vatzy/Mina tags', () => {
+  const rows = [
+    { voice: 'matthew_reference+kelly_reference', section: 'top', rank: 1 },
+    { voice: 'vatzy_reference+mina_reference', section: 'top', rank: 1 },
+  ];
+  assert.equal(pickVoice(rows), 'vatzy_reference+mina_reference');
+  const turns = parseDialogueTurns('[Vatzy] Vatzy: Ottawa pushed back.\n[Mina] **Mina:** That surprised everyone.');
+  assert.deepEqual(turns, [
+    { speaker: 'Vatzy', text: 'Ottawa pushed back.' },
+    { speaker: 'Mina', text: 'That surprised everyone.' },
+  ]);
+});
+
 test('podcast mode has zero gap clips for seamless continuous audio', () => {
   const b = build({ top: 2, ai: 1 });
   assert.equal(b.clips.some((c) => c.gap), false, 'Podcast briefing contains zero artificial gap clips');

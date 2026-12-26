@@ -26,6 +26,12 @@ logs/
 !voice_service/data/voices/*.wav
 !voice_service/data/voices/*.pt
 !voice_service/data/lexicon.json
+voice_service/data/voices/backups/
+voice_service/data/voices/styles/
+voice_service/data/voices/*.txt
+voice_service/data/voices/vatzy_reference.*
+voice_service/data/voices/mina_reference.*
+voice_service/data/voices/vatsan_reference.*
 voice_service/out/
 
 # Environment

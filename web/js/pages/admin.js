@@ -59,7 +59,7 @@ export function dayLabel(date) {
 /** Formats an executive run report for sharing via Email or WhatsApp. */
 export function formatExecutiveRunReport({ day, status = {}, pack = {}, log = [] }) {
   const clips = pack.clips || [];
-  const duoClips = clips.filter((c) => c.voice === 'matthew_reference+kelly_reference');
+  const duoClips = clips.filter((c) => c.voice === 'vatzy_reference+mina_reference' || c.voice === 'matthew_reference+kelly_reference');
   const activeClips = duoClips.length ? duoClips : clips;
   const podcastClips = pack.podcastClips || [];
   const notes = pack.notes || [];
@@ -76,7 +76,7 @@ export function formatExecutiveRunReport({ day, status = {}, pack = {}, log = []
   text += `📅 Date: ${day} (${dayLabel(day)})\n`;
   text += `⚡ Status: ${statusEmoji} ${statusText}\n`;
   text += `⏱️ Playtime: ${totalMin} min audio (${activeClips.length} stories across 3 editions)\n`;
-  text += `🎭 Hosts: Matthew & Kelly (Chatterbox-Turbo 24kHz · Two-Host Dialogue)\n\n`;
+  text += `🎭 Hosts: Vatzy & Mina (Qwen3-TTS MLX 24kHz · Two-Host Dialogue)\n\n`;
 
   text += `📊 *EDITION BREAKDOWN:*\n`;
   for (const ed of EDITION_DEFS) {
@@ -120,7 +120,7 @@ export class AdminPage {
     this.logError = null;
     this.dates = [];
     this.day = today();
-    this.voices = new Set(['matthew_reference+kelly_reference']);
+    this.voices = new Set(['vatzy_reference+mina_reference']);
     this.edition = 'all'; // 'all' | 'ca' | 'us' | 'in'
     this.rebuildScope = 'framing'; // 'framing' | 'incremental' | 'full'
     this.waiting = null;
@@ -304,7 +304,7 @@ export class AdminPage {
     const clips = this.pack?.clips || [];
     const podcastClips = this.pack?.podcastClips || [];
     const notes = this.pack?.notes || [];
-    const duoClips = clips.filter((c) => c.voice === 'matthew_reference+kelly_reference');
+    const duoClips = clips.filter((c) => c.voice === 'vatzy_reference+mina_reference' || c.voice === 'matthew_reference+kelly_reference');
     const activeClips = duoClips.length ? duoClips : clips;
     const isReady = notes.some((n) => n.note_key === READY_KEY);
 
@@ -340,8 +340,8 @@ export class AdminPage {
         h('span', { class: 'admin-kpi-label' }, 'Podcast Hosts'),
         Tag('DUO', 'tech')
       ),
-      h('div', { class: 'admin-kpi-value' }, 'Matthew & Kelly'),
-      h('div', { class: 'admin-kpi-sub' }, `${writerName} · 24kHz Chatterbox-Turbo`)
+      h('div', { class: 'admin-kpi-value' }, 'Vatzy & Mina'),
+      h('div', { class: 'admin-kpi-sub' }, `${writerName} · 24kHz Qwen3-TTS MLX`)
     );
 
     // KPI 4: Automated Schedule
@@ -401,7 +401,7 @@ export class AdminPage {
         h('div', { class: 'edition-summary-stats' },
           h('div', { class: 'stat-pill' }, icon('playlist'), `${unique.length} Stories`),
           h('div', { class: 'stat-pill' }, icon('clock'), dur),
-          h('div', { class: 'stat-pill' }, icon('mic'), 'Matthew & Kelly')
+          h('div', { class: 'stat-pill' }, icon('mic'), 'Vatzy & Mina')
         )
       );
     });

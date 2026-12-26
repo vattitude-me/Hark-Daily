@@ -6,7 +6,7 @@
 
 **The day's news, in conversation.**
 
-A short daily news podcast for Canada, the US and India. Two AI hosts, Matthew and Kelly, talk you through the day's stories.
+A short daily news podcast for Canada, the US and India. Two AI hosts, Vatzy and Mina, talk you through the day's stories.
 
 No ads. No sign-up. Open it and press play.
 

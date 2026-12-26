@@ -103,7 +103,7 @@ class FakeStore:
     @staticmethod
     def _match(row, params):
         for key, cond in params.items():
-            if key in ("select", "order"):
+            if key in ("select", "order", "limit"):
                 continue
             op, _, val = cond.partition(".")
             have = str(row.get(key))
@@ -143,11 +143,16 @@ class FakeStore:
     def insert(self, table, values, on_conflict=None):
         rows = self.tables.setdefault(table, [])
         keys = [k.strip() for k in on_conflict.split(",")] if on_conflict else []
-        for row in rows:
-            if keys and all(str(row.get(k)) == str(values.get(k)) for k in keys):
-                row.update(values)
-                return
-        rows.append(dict(values))
+        items = values if isinstance(values, list) else [values]
+        for item in items:
+            replaced = False
+            for row in rows:
+                if keys and all(str(row.get(k)) == str(item.get(k)) for k in keys):
+                    row.update(item)
+                    replaced = True
+                    break
+            if not replaced:
+                rows.append(dict(item))
 
     def update(self, table, params, values):
         for row in self.tables.get(table, []):

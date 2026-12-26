@@ -50,7 +50,7 @@ from .tts.text import voice_normalize
 
 log = logging.getLogger(__name__)
 
-STORY_DIALOGUE_VERSION = "v3"
+STORY_DIALOGUE_VERSION = "v4"
 PURPOSE_PAUSES: dict[str, float] = {
     "lead": 0.44,
     "question": 0.56,
@@ -60,6 +60,16 @@ PURPOSE_PAUSES: dict[str, float] = {
     "takeaway": 0.50,
 }
 VALID_PURPOSES = frozenset(PURPOSE_PAUSES)
+
+_TOPIC_FORMAT_POOLS: dict[str, tuple[str, ...]] = {
+    "sober": SOBER_STORY_FORMAT_KEYS,
+    "markets": ("explainer_reactions", "mild_disagreement", "question_led", "reversal", "lead_takeaway", "solo_matthew"),
+    "ai": ("question_led", "reversal", "explainer_reactions", "conversational_dialogue", "mild_disagreement", "quick_hit"),
+    "tech": ("question_led", "reversal", "explainer_reactions", "conversational_dialogue", "mild_disagreement", "quick_hit"),
+    "science": ("question_led", "reversal", "explainer_reactions", "conversational_dialogue", "mild_disagreement", "quick_hit"),
+    "sports": ("conversational_dialogue", "quick_hit", "reversal", "explainer_reactions", "lead_takeaway", "solo_kelly"),
+    "entertainment": ("conversational_dialogue", "quick_hit", "reversal", "explainer_reactions", "lead_takeaway", "solo_kelly"),
+}
 
 _SCRIPT_LINE_RE = re.compile(r"^\s*\[?([A-Za-z]+)\]?\s*:\s*(.+)$")
 _METADATA_LINE_RE = re.compile(
@@ -88,7 +98,7 @@ def is_solo_format(fmt_key: str | None) -> bool:
     return fmt_key in ("solo_matthew", "solo_kelly")
 
 
-def solo_host_index(fmt_key: str | None, hosts: tuple[str, str] = ("Matthew", "Kelly")) -> int:
+def solo_host_index(fmt_key: str | None, hosts: tuple[str, str] = ("Vatzy", "Mina")) -> int:
     """Return speaker index for a solo format: 0 for host A, 1 for host B."""
     return 1 if fmt_key == "solo_kelly" else 0
 
@@ -100,8 +110,11 @@ def select_story_format(
     sober: bool = False,
     previous_format: str | None = None,
 ) -> tuple[str, str]:
-    """Deterministically pick one story format so adjacent stories never repeat the same format."""
-    pool = SOBER_STORY_FORMAT_KEYS if sober else STORY_FORMAT_KEYS
+    """Deterministically pick a topic-aware story format so adjacent stories never repeat."""
+    if sober:
+        pool = _TOPIC_FORMAT_POOLS["sober"]
+    else:
+        pool = _TOPIC_FORMAT_POOLS.get(topics.base_section(section or "top"), STORY_FORMAT_KEYS)
     sec_offset = int(hashlib.sha1((section or "top").encode("utf-8")).hexdigest()[:6], 16)
     idx = (sec_offset + max(1, int(rank)) - 1) % len(pool)
     chosen = pool[idx]
@@ -110,7 +123,7 @@ def select_story_format(
     return chosen, STORY_FORMATS[chosen]
 
 
-def select_story_lead(brief: dict, hosts: tuple[str, str] = ("Matthew", "Kelly")) -> str:
+def select_story_lead(brief: dict, hosts: tuple[str, str] = ("Vatzy", "Mina")) -> str:
     """Assign who leads the story based on topic weight, with occasional role-reversal moments."""
     a, b = hosts
     base_sec = topics.base_section(brief.get("section") or "top")
@@ -234,7 +247,7 @@ def build_story_brief(story: dict) -> dict:
     }
 
 
-def _speaker_index(raw_speaker: str, hosts: tuple[str, str] = ("Matthew", "Kelly")) -> int | None:
+def _speaker_index(raw_speaker: str, hosts: tuple[str, str] = ("Vatzy", "Mina")) -> int | None:
     s = str(raw_speaker or "").strip().lower()
     h0, h1 = hosts[0].lower(), hosts[1].lower()
     if s in ("a", "0", h0, f"{h0}_reference"):
@@ -246,9 +259,9 @@ def _speaker_index(raw_speaker: str, hosts: tuple[str, str] = ("Matthew", "Kelly
 
 def parse_story_dialogue_payload(
     raw: str | dict | list | None,
-    hosts: tuple[str, str] = ("Matthew", "Kelly"),
+    hosts: tuple[str, str] = ("Vatzy", "Mina"),
 ) -> dict | list | None:
-    """Parse either JSON dialogue output or plain 'MATTHEW: ... / KELLY: ...' script lines."""
+    """Parse either JSON dialogue output or plain 'VATZY: ... / MINA: ...' script lines."""
     if isinstance(raw, (dict, list)):
         return raw
     if not isinstance(raw, str) or not raw.strip():
@@ -313,7 +326,7 @@ def _clean_opening_turn(text: str, story_brief: dict) -> str | None:
 def validate_story_dialogue(
     raw: dict | list | str | None,
     story_brief: dict,
-    hosts: tuple[str, str] = ("Matthew", "Kelly"),
+    hosts: tuple[str, str] = ("Vatzy", "Mina"),
     *,
     min_turns: int | None = None,
     max_turns: int | None = None,
@@ -417,7 +430,7 @@ def _make_turn(speaker: int, fact: tuple[str, str], purpose: str) -> DialogueTur
     )
 
 
-def fallback_story_dialogue(story: dict, hosts: tuple[str, str] = ("Matthew", "Kelly")) -> StoryDialogue:
+def fallback_story_dialogue(story: dict, hosts: tuple[str, str] = ("Vatzy", "Mina")) -> StoryDialogue:
     """Deterministic, strictly factual exchange built from extracted article sentences."""
     brief = build_story_brief(story)
     base_sec = topics.base_section(brief.get("section") or "top")
@@ -520,7 +533,7 @@ def _extract_prev_lead(previous_story: dict | None, previous_dialogue: StoryDial
     if not previous_story:
         return ""
     raw_prev = str(previous_story.get("script") or "")
-    m = re.search(r"\[(?:Matthew|Kelly|[A-Za-z]+)\]\s*([^[\n]+)", raw_prev)
+    m = re.search(r"\[(?:Vatzy|Mina|Matthew|Kelly|[A-Za-z]+)\]\s*([^[\n]+)", raw_prev)
     if m:
         return _clean(m.group(1))
     sents = _split_sentences(raw_prev)
@@ -605,17 +618,26 @@ def _prepare_story_context(
     fmt_key, fmt_desc = select_story_format(
         brief["section"], brief["rank"], sober=brief["sober"], previous_format=previous_format
     )
+    fmt_desc = fmt_desc.format(a=hosts[0], b=hosts[1])
     cache_path = _dialogue_cache_path(cfg, brief, hosts, fmt_key, prev_title=prev_title, prev_lead=prev_lead)
-    tag_instruction = (
-        "Do NOT use any bracketed voice tags ([laugh], [chuckle], etc.) because this is a sober or serious news section. Express gravity and warmth through thoughtful phrasing and `...` pauses."
-        if brief["sober"]
-        else (
+    if brief["sober"]:
+        tag_instruction = (
+            "Do NOT use any bracketed voice tags ([laugh], [chuckle], etc.) because this is a sober or serious news section. "
+            "Express gravity and warmth through restrained, thoughtful phrasing and crisp pauses."
+        )
+    elif _is_mlx_backend():
+        tag_instruction = (
+            "Do NOT use any bracketed voice tags ([laugh], [chuckle], [sigh], [gasp], etc.). "
+            "Convey warmth, surprise, skepticism, or dry humor strictly through natural spoken phrasing, "
+            "contractions, rhetorical questions, em-dashes, and varied sentence rhythm."
+        )
+    else:
+        tag_instruction = (
             "Paralinguistic voice tags ([chuckle], [laugh], [sigh], [gasp]) are strictly OPTIONAL and must be used VERY SPARINGLY. "
             "Most stories (over 80%) should have ZERO tags. "
             "CRITICAL: Do NOT put an emotion tag at the beginning of Turn 2's response to a headline. "
             "Only include at most 1 tag mid-sentence or in the closing turn if genuinely amusing or ironic."
         )
-    )
     lead_instruction = select_story_lead(brief, hosts)
     lead_speaker = "a" if lead_instruction.startswith(f"Lead Host: {hosts[0]}") else "b"
     co_speaker = "b" if lead_speaker == "a" else "a"
@@ -671,7 +693,7 @@ def _load_cached_dialogue(ctx: dict, hosts: tuple[str, str], *, force: bool) -> 
 def generate_story_dialogue(
     cfg,
     story: dict,
-    hosts: tuple[str, str] = ("Matthew", "Kelly"),
+    hosts: tuple[str, str] = ("Vatzy", "Mina"),
     *,
     client: httpx.Client | None = None,
     force: bool = False,
@@ -716,7 +738,7 @@ def generate_story_dialogue(
                 try:
                     content = llm.generate_chat_text(
                         client, model=model, url=url, token=token, provider=provider,
-                        messages=messages, temperature=0.55 if attempt == 0 else 0.30,
+                        messages=messages, temperature=0.62 if attempt == 0 else 0.30,
                         max_tokens=1100, cli_timeout=45.0, bin_lookup=_resolve_agy_bin,
                         on_rate_limit=lambda resp: max(llm.retry_after(resp), 3.0),
                     )
@@ -786,7 +808,7 @@ def _extract_batch_entries(raw: str, batch_ids: list[str]) -> dict[str, dict]:
 def generate_section_dialogues(
     cfg,
     stories: list[dict],
-    hosts: tuple[str, str] = ("Matthew", "Kelly"),
+    hosts: tuple[str, str] = ("Vatzy", "Mina"),
     *,
     client: httpx.Client | None = None,
     force: bool = False,
@@ -885,7 +907,7 @@ def generate_section_dialogues(
                     try:
                         raw = llm.generate_chat_text(
                             client, model=model, url=url, token=token, provider=provider,
-                            messages=messages, temperature=0.55 if attempt == 0 else 0.30,
+                            messages=messages, temperature=0.62 if attempt == 0 else 0.30,
                             max_tokens=min(4800, 950 * len(chunk)),
                             cli_timeout=max(60.0, min(150.0, 25.0 * len(chunk))),
                             bin_lookup=_resolve_agy_bin,
@@ -952,7 +974,7 @@ def _write_dialogue_cache(cache_path: Path | None, result: StoryDialogue) -> Non
         pass
 
 
-def format_dialogue_transcript(turns: list[DialogueTurn], hosts: tuple[str, str] = ("Matthew", "Kelly")) -> str:
+def format_dialogue_transcript(turns: list[DialogueTurn], hosts: tuple[str, str] = ("Vatzy", "Mina")) -> str:
     """Format two-host turns as speaker-labeled lines for ``story_audio.script`` and the UI teleprompter."""
     lines: list[str] = []
     for t in turns:
@@ -968,10 +990,24 @@ def stitch_turn_audio(
     raw_turns: list[tuple[bytes, float, float]],
     sr: int = SAMPLE_RATE,
 ) -> tuple[bytes, float, list[tuple[float, float]]]:
-    """Decode each turn's audio bytes, stitch with PCM silence, and encode once to MP3."""
+    """Decode each turn's audio bytes, stitch seamlessly, master to -16 LUFS, and encode to MP3."""
     decoded = [(audio.decode_audio(raw_bytes, sr=sr, fallback_duration=dur or 1.2), pause_after)
                for raw_bytes, dur, pause_after in raw_turns]
-    combined, marks = audio.stitch_turns(decoded, sr=sr)
+    has_real_container = any(
+        raw and (
+            (raw[:4] == b"RIFF" and b"WAVE" in raw[:16])
+            or raw[:3] == b"ID3"
+            or (len(raw) > 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0)
+        )
+        for raw, _, _ in raw_turns
+    )
+    if has_real_container:
+        combined, marks = audio.stitch_turns(
+            decoded, sr=sr, room_tone=True, soft_limit=False, pad_start=0.025, pad_end=0.085,
+        )
+        combined = audio.master_broadcast(combined, sr=sr)
+    else:
+        combined, marks = audio.stitch_turns(decoded, sr=sr)
     return audio.encode_mp3(combined, sr=sr), round(combined.size / sr, 3), marks
 
 
@@ -982,12 +1018,41 @@ _TOPIC_VOICE_PROFILES: dict[str, tuple[tuple[float, float, float, float], tuple[
     "upbeat": ((0.90, 0.72, 0.42, 0.32), (0.93, 0.85, 0.68, 0.38)),
 }
 
+_QWEN_TOPIC_VOICE_PROFILES: dict[str, tuple[tuple[str, float, float, float, float], tuple[str, float, float, float, float]]] = {
+    # (style, pace, temperature, top_p, repetition_penalty) for (speaker 0 / Vatzy, speaker 1 / Mina)
+    "sober": (("sober", 0.98, 0.52, 0.82, 1.32), ("sober", 0.99, 0.55, 0.84, 1.32)),
+    "analytical": (("", 1.01, 0.56, 0.84, 1.35), ("", 1.02, 0.58, 0.85, 1.35)),
+    "upbeat": (("", 1.03, 0.60, 0.86, 1.35), ("", 1.04, 0.62, 0.87, 1.35)),
+    "energetic": (("", 1.04, 0.62, 0.87, 1.35), ("", 1.05, 0.65, 0.88, 1.35)),
+}
+
+
+def _is_mlx_backend() -> bool:
+    return os.getenv("VOICE_BACKEND", "").strip().lower() in {"qwen3_mlx", "qwen3", "qwen", "mlx"}
+
+
+def _topic_mood(section: str | None, *, headline: str = "", summary: str = "") -> tuple[str, bool]:
+    base_sec = topics.base_section(section or "top")
+    blob = f"{headline} {summary}".lower()
+    is_sober = (base_sec in SOBER_SECTIONS) or any(kw in blob for kw in SOBER_KEYWORDS)
+    if is_sober:
+        return "sober", True
+    if base_sec in {"markets", "science"}:
+        return "analytical", False
+    if base_sec == "sports":
+        return "energetic", False
+    if base_sec in {"ai", "tech", "entertainment"}:
+        return "upbeat", False
+    return "analytical", False
+
 
 def topic_modulation_enabled() -> bool:
     """Enable topic-aware prosody when VOICE_TOPIC_MODULATION is on or standard non-Turbo is active."""
     raw = os.getenv("VOICE_TOPIC_MODULATION", "").strip().lower()
     if raw:
         return raw in {"1", "true", "yes", "on"}
+    if _is_mlx_backend():
+        return True
     variant = os.getenv("CHATTERBOX_VARIANT", "standard").strip().lower()
     return variant in {"standard", "non-turbo", "non_turbo", "nonturbo", "base", "chatterbox"}
 
@@ -1000,22 +1065,30 @@ def voice_profile_for_turn(
     summary: str = "",
     purpose: str = "",
     word_count: int = 10,
-) -> dict[str, float]:
-    """Return topic- and speaker-modulated voice controls ``{pace, temperature, exaggeration, cfg_weight}``."""
-    base_sec = topics.base_section(section or "top")
-    blob = f"{headline} {summary}".lower()
-    is_sober = (base_sec in SOBER_SECTIONS) or any(kw in blob for kw in SOBER_KEYWORDS)
-    if is_sober:
-        mood = "sober"
-    elif base_sec in {"markets", "science"}:
-        mood = "analytical"
-    elif base_sec in {"ai", "tech", "entertainment", "sports"}:
-        mood = "upbeat"
-    else:
-        mood = "analytical"
-
+) -> dict[str, float | str]:
+    """Return topic- and speaker-modulated voice controls for Qwen3-TTS MLX or Chatterbox."""
+    mood, is_sober = _topic_mood(section, headline=headline, summary=summary)
     idx = 0 if speaker == 0 else 1
-    pace, temp, exag, cfg_w = _TOPIC_VOICE_PROFILES[mood][idx]
+
+    if _is_mlx_backend():
+        style, pace, temp, top_p, rp = _QWEN_TOPIC_VOICE_PROFILES[mood][idx]
+        if purpose == "reaction" and word_count <= 4 and not is_sober:
+            pace = round(min(1.06, pace + 0.02), 2)
+            temp = round(min(0.70, temp + 0.04), 2)
+        elif purpose == "question" and not is_sober:
+            temp = round(min(0.68, temp + 0.02), 2)
+        return {
+            "pace": pace,
+            "temperature": temp,
+            "top_p": top_p,
+            "repetition_penalty": rp,
+            "style": style,
+            "exaggeration": 0.5,
+            "cfg_weight": 0.35,
+        }
+
+    cb_mood = "upbeat" if mood == "energetic" else mood
+    pace, temp, exag, cfg_w = _TOPIC_VOICE_PROFILES[cb_mood][idx]
     if purpose == "reaction" and word_count <= 4 and not is_sober:
         pace = round(min(0.93, pace + 0.01), 2)
         exag = round(min(0.75, exag + 0.06), 2)
@@ -1026,6 +1099,174 @@ def voice_profile_for_turn(
         "exaggeration": exag,
         "cfg_weight": cfg_w,
     }
+
+
+def effective_turn_pause(
+    turn: DialogueTurn,
+    next_turn: DialogueTurn | None,
+    *,
+    section: str,
+    headline: str = "",
+    summary: str = "",
+) -> float:
+    """Compute organic inter-turn pause for Qwen3-TTS MLX, preserving Chatterbox pauses otherwise."""
+    if not _is_mlx_backend() or next_turn is None:
+        return turn.pause_after
+    mood, is_sober = _topic_mood(section, headline=headline, summary=summary)
+    next_words = len(strip_tags(next_turn.text).split())
+    if turn.speaker == next_turn.speaker:
+        base = 0.20 if is_sober else 0.15
+    elif next_turn.purpose == "reaction" or next_words <= 4:
+        base = 0.18 if is_sober else 0.11
+    elif turn.purpose == "reaction":
+        base = 0.20 if is_sober else 0.14
+    elif turn.purpose == "question":
+        base = 0.32 if is_sober else (0.27 if mood == "analytical" else 0.24)
+    else:
+        base = {"sober": 0.29, "analytical": 0.23, "upbeat": 0.20, "energetic": 0.18}[mood]
+
+    digest = hashlib.sha1(turn.text.encode("utf-8")).digest()
+    jitter = ((digest[0] / 255.0) - 0.5) * 0.04  # [-0.02, +0.02]
+    return round(max(0.08, base + jitter), 3)
+
+
+def _turn_synthesis_spec(
+    dialogue: StoryDialogue,
+    turn: DialogueTurn,
+    host_voices: tuple[str, str],
+    hosts_tuple: tuple[str, str],
+    use_modulation: bool,
+    backend_tag: str,
+) -> tuple[str, str, float, float, dict[str, float | str], str]:
+    """Compute ``(voice_id, spoken_text, pace, temp, extra_kwargs, sha256_key)`` for one turn."""
+    voice_id = host_voices[turn.speaker]
+    spoken_text = strip_speaker_prefix(turn.text, hosts_tuple) or _clean(turn.text)
+    word_count = len(strip_tags(spoken_text).split())
+
+    if use_modulation:
+        profile = voice_profile_for_turn(
+            dialogue.section,
+            turn.speaker,
+            headline=dialogue.headline,
+            summary=dialogue.summary,
+            purpose=turn.purpose,
+            word_count=word_count,
+        )
+        turn_pace = float(profile["pace"])
+        turn_temp = float(profile["temperature"])
+        if _is_mlx_backend():
+            extra_kwargs: dict[str, float | str] = {
+                "top_p": float(profile["top_p"]),
+                "repetition_penalty": float(profile["repetition_penalty"]),
+            }
+            style = str(profile.get("style") or "")
+            if style:
+                extra_kwargs["style"] = style
+            cache_tag = (
+                f"wav|{backend_tag}|{voice_id}|{style}|{turn_pace:.2f}|{turn_temp:.2f}|"
+                f"{extra_kwargs['top_p']:.2f}|{extra_kwargs['repetition_penalty']:.2f}|{spoken_text}"
+            )
+        else:
+            extra_kwargs = {
+                "exaggeration": float(profile["exaggeration"]),
+                "cfg_weight": float(profile["cfg_weight"]),
+            }
+            cache_tag = (
+                f"wav|{backend_tag}|{voice_id}|{turn_pace:.2f}|{turn_temp:.2f}|"
+                f"{extra_kwargs['exaggeration']:.2f}|{extra_kwargs['cfg_weight']:.2f}|{spoken_text}"
+            )
+    else:
+        turn_pace, turn_temp = (1.0, 0.72) if _is_mlx_backend() else ((0.93, 0.82) if turn.speaker == 0 else (0.97, 0.88))
+        if turn.purpose == "reaction" and word_count <= 4:
+            turn_pace, turn_temp = (1.02, 0.78) if _is_mlx_backend() else (0.98, 0.90)
+        extra_kwargs = {}
+        cache_tag = f"wav|{backend_tag}|{voice_id}|{turn_pace:.2f}|{turn_temp:.2f}|{spoken_text}"
+
+    key = hashlib.sha256(cache_tag.encode("utf-8")).hexdigest()[:16]
+    return voice_id, spoken_text, turn_pace, turn_temp, extra_kwargs, key
+
+
+async def prefetch_section_turn_audio(
+    http: httpx.AsyncClient,
+    base: str,
+    dialogues: list[StoryDialogue],
+    host_voices: tuple[str, str],
+    *,
+    cache_dir: Path | None = None,
+    batch_size: int | None = None,
+) -> int:
+    """Batch-synthesize uncached turns across a section grouped by speaker & prosody to saturate MLX GPU."""
+    from . import storypack
+
+    if not cache_dir or not dialogues:
+        return 0
+    batch_on = _is_mlx_backend() or os.getenv("VOICE_BATCH_SYNTH", "").strip().lower() in {"1", "true", "yes", "on"}
+    if not batch_on:
+        return 0
+
+    turn_cache = Path(cache_dir) / "podcast_turns"
+    turn_cache.mkdir(parents=True, exist_ok=True)
+    host_names = tuple(v.split("_", 1)[0].strip().capitalize() for v in host_voices[:2] if v and isinstance(v, str))
+    hosts_tuple = (host_names[0], host_names[1]) if len(host_names) >= 2 else ("Vatzy", "Mina")
+    use_modulation = topic_modulation_enabled()
+    backend_tag = "qwen3_mlx_v3" if _is_mlx_backend() else (os.getenv("CHATTERBOX_VARIANT", "standard").strip().lower() or "standard")
+    cap = max(1, int(batch_size or os.getenv("QWEN_TTS_BATCH_SIZE", "6")))
+
+    groups: dict[tuple, list[tuple[str, str]]] = {}
+    seen_keys: set[str] = set()
+    for dialogue in dialogues:
+        for turn in dialogue.turns:
+            voice_id, spoken_text, turn_pace, turn_temp, extra_kwargs, key = _turn_synthesis_spec(
+                dialogue, turn, host_voices, hosts_tuple, use_modulation, backend_tag,
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            if (turn_cache / f"{key}.wav").is_file() and (turn_cache / f"{key}.json").is_file():
+                continue
+            style = str(extra_kwargs.get("style") or "")
+            top_p = round(float(extra_kwargs["top_p"]), 2) if "top_p" in extra_kwargs else None
+            rp = round(float(extra_kwargs["repetition_penalty"]), 2) if "repetition_penalty" in extra_kwargs else None
+            gkey = (voice_id, style, round(turn_pace, 2), round(turn_temp, 2), top_p, rp)
+            groups.setdefault(gkey, []).append((key, spoken_text))
+
+    generated = 0
+    for (voice_id, style, turn_pace, turn_temp, top_p, rp), items in groups.items():
+        for start in range(0, len(items), cap):
+            chunk = items[start : start + cap]
+            batch_kwargs: dict[str, float | str] = {}
+            if top_p is not None:
+                batch_kwargs["top_p"] = top_p
+            if rp is not None:
+                batch_kwargs["repetition_penalty"] = rp
+            if style:
+                batch_kwargs["style"] = style
+            results = await storypack.synthesise_batch(
+                http,
+                base,
+                [txt for _, txt in chunk],
+                voice_id,
+                fmt="wav",
+                pace=turn_pace,
+                temperature=turn_temp,
+                **batch_kwargs,
+            )
+            for (key, _), (raw_audio, seconds) in zip(chunk, results):
+                if not raw_audio:
+                    continue
+                try:
+                    (turn_cache / f"{key}.wav").write_bytes(raw_audio)
+                    (turn_cache / f"{key}.json").write_text(
+                        json.dumps({
+                            "duration": seconds, "voice": voice_id, "style": style,
+                            "pace": turn_pace, "temp": turn_temp, "top_p": top_p, "rp": rp,
+                        }),
+                        encoding="utf-8",
+                    )
+                    generated += 1
+                except Exception:
+                    pass
+    return generated
 
 
 async def synthesise_story_dialogue(
@@ -1045,43 +1286,19 @@ async def synthesise_story_dialogue(
         turn_cache.mkdir(parents=True, exist_ok=True)
 
     host_names = tuple(v.split("_", 1)[0].strip().capitalize() for v in host_voices[:2] if v and isinstance(v, str))
-    hosts_tuple = (host_names[0], host_names[1]) if len(host_names) >= 2 else ("Matthew", "Kelly")
+    hosts_tuple = (host_names[0], host_names[1]) if len(host_names) >= 2 else ("Vatzy", "Mina")
     use_modulation = topic_modulation_enabled()
-    variant = os.getenv("CHATTERBOX_VARIANT", "standard").strip().lower() or "standard"
+    backend_tag = "qwen3_mlx_v3" if _is_mlx_backend() else (os.getenv("CHATTERBOX_VARIANT", "standard").strip().lower() or "standard")
 
     raw_turns: list[tuple[bytes, float, float]] = []
-    for turn in dialogue.turns:
-        voice_id = host_voices[turn.speaker]
-        spoken_text = strip_speaker_prefix(turn.text, hosts_tuple) or _clean(turn.text)
-        word_count = len(strip_tags(spoken_text).split())
-
-        if use_modulation:
-            profile = voice_profile_for_turn(
-                dialogue.section,
-                turn.speaker,
-                headline=dialogue.headline,
-                summary=dialogue.summary,
-                purpose=turn.purpose,
-                word_count=word_count,
-            )
-            turn_pace = profile["pace"]
-            turn_temp = profile["temperature"]
-            extra_kwargs: dict[str, float] = {
-                "exaggeration": profile["exaggeration"],
-                "cfg_weight": profile["cfg_weight"],
-            }
-            cache_tag = (
-                f"wav|{variant}|{voice_id}|{turn_pace:.2f}|{turn_temp:.2f}|"
-                f"{profile['exaggeration']:.2f}|{profile['cfg_weight']:.2f}|{spoken_text}"
-            )
-        else:
-            turn_pace, turn_temp = (0.93, 0.82) if turn.speaker == 0 else (0.97, 0.88)
-            if turn.purpose == "reaction" and word_count <= 4:
-                turn_pace, turn_temp = 0.98, 0.90
-            extra_kwargs = {}
-            cache_tag = f"wav|{voice_id}|{turn_pace:.2f}|{turn_temp:.2f}|{spoken_text}"
-
-        key = hashlib.sha256(cache_tag.encode("utf-8")).hexdigest()[:16]
+    for idx, turn in enumerate(dialogue.turns):
+        next_turn = dialogue.turns[idx + 1] if idx + 1 < len(dialogue.turns) else None
+        pause_after = effective_turn_pause(
+            turn, next_turn, section=dialogue.section, headline=dialogue.headline, summary=dialogue.summary,
+        )
+        voice_id, spoken_text, turn_pace, turn_temp, extra_kwargs, key = _turn_synthesis_spec(
+            dialogue, turn, host_voices, hosts_tuple, use_modulation, backend_tag,
+        )
         cached_wav = turn_cache / f"{key}.wav" if turn_cache else None
         cached_meta = turn_cache / f"{key}.json" if turn_cache else None
 
@@ -1089,7 +1306,7 @@ async def synthesise_story_dialogue(
             try:
                 raw_audio = cached_wav.read_bytes()
                 seconds = float(json.loads(cached_meta.read_text(encoding="utf-8")).get("duration") or 1.2)
-                raw_turns.append((raw_audio, seconds, turn.pause_after))
+                raw_turns.append((raw_audio, seconds, pause_after))
                 continue
             except Exception:
                 pass
@@ -1105,6 +1322,6 @@ async def synthesise_story_dialogue(
                 }), encoding="utf-8")
             except Exception:
                 pass
-        raw_turns.append((raw_audio, seconds, turn.pause_after))
+        raw_turns.append((raw_audio, seconds, pause_after))
 
     return await asyncio.to_thread(stitch_turn_audio, raw_turns)

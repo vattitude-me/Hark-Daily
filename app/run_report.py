@@ -180,7 +180,7 @@ def format_markdown_report(rep: dict) -> str:
         "",
         f"- **Total Voiced Stories**: **{stories['total_count']} stories** across all regions",
         f"- **Total Audio Playtime**: **{stories['total_duration_min']} minutes** ({stories['total_duration_sec']}s)",
-        f"- **Narrator Pairing**: `{', '.join(stories['voices']) or 'Matthew & Kelly'}` (Local M3 Pro Studio)",
+        f"- **Narrator Pairing**: `{', '.join(stories['voices']) or 'Vatzy & Mina'}` (Local M3 Pro Studio)",
         "",
         "| Edition | Stories | Playtime | Populated Sections | Category Details |",
         "| :--- | :---: | :---: | :---: | :--- |",

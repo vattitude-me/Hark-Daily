@@ -2,9 +2,9 @@
 // serving cached modules beside a fresh index.html ran old and new code together. Fonts, icons and
 // shell audio rarely change and stay cache-first. Supabase (data, audio) and CDN requests are
 // cross-origin and go straight to the network.
-const CACHE = 'hark-daily-v120';
+const CACHE = 'hark-daily-v122';
 // On a weak link, fall back to the cached copy rather than hold the boot for a slow download.
-const NETWORK_WAIT_MS = 4000;
+const NETWORK_WAIT_MS = 1500;
 const SHELL = [
   '/', '/404.html', '/config.js', '/css/styles.css', '/css/legal.css', '/manifest.webmanifest', '/audio/gap.mp3',
   '/fonts/plus-jakarta-sans.woff2', '/fonts/space-grotesk.woff2',
@@ -62,9 +62,29 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Network-first for pages, code and styles, with the cache as the offline or slow-link fallback.
+  // Stale-while-revalidate for JS/CSS code bundles so reloads are instant while updates land in background.
+  const isCodeBundle = url.pathname.endsWith('.js') || url.pathname.endsWith('.css');
+  if (isCodeBundle) {
+    e.respondWith(staleWhileRevalidate(e.request));
+    return;
+  }
+
+  // Network-first for HTML navigation requests, with the cache as the offline or slow-link fallback.
   e.respondWith(networkFirst(e.request));
 });
+
+function staleWhileRevalidate(request) {
+  return caches.match(request).then((cached) => {
+    const fetchPromise = fetch(request).then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(request, copy));
+      }
+      return res;
+    }).catch(() => cached || new Response('Network error', { status: 503, statusText: 'Service Unavailable' }));
+    return cached || fetchPromise;
+  });
+}
 
 function networkFirst(request) {
   const network = fetch(request).then((res) => {

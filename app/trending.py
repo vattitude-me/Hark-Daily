@@ -1,14 +1,14 @@
 """Non-prod trending topic curation and dual-host quirky banter generator.
 
 Picks interesting, quirky, non-vulgar cultural and workplace buzzwords/trends for
-morning and evening editions, writes natural dialogue between Matthew and Kelly
+morning and evening editions, writes natural dialogue between Vatzy and Mina
 reacting to the absurdity of the term, and smoothly pivots into the serious news.
 
 Strict Guardrails:
 1. ZERO social media brand names (no TikTok, Reddit, Twitter/X, Instagram, Threads, YouTube).
    Neutral phrasing only: "online", "circulating this week", "the internet", "people are debating".
 2. Non-vulgar, family-safe, relatable humor.
-3. Matthew & Kelly dynamic: Matthew is grounded, dryly bemused; Kelly is expressive, incredulous,
+3. Vatzy & Mina dynamic: Vatzy is grounded, dryly bemused; Mina is expressive, incredulous,
    quick-witted. Includes paralinguistic voice tags ([laugh], [chuckle], [sigh]).
 4. Word cap: 40-55 words total, 4-6 fast-paced turns.
 5. Smooth bridge: Never leaves the banter hanging; seamlessly pivots into the real headlines.
@@ -153,10 +153,10 @@ CURATED_TRENDS: tuple[TrendingTopic, ...] = (
 )
 
 
-# Master fallback dialogue templates for Matthew ("a") and Kelly ("b")
+# Master fallback dialogue templates for Vatzy ("a") and Mina ("b")
 CURATED_DIALOGUES: dict[str, list[tuple[int, str]]] = {
     "coffee-badging": [
-        (0, "Kelly, have you heard of 'coffee badging' yet?"),
+        (0, "Mina, have you heard of 'coffee badging' yet?"),
         (1, "Wait... is that an actual phrase? What does that even mean?"),
         (0, "Showing up to the office, tapping your badge, grabbing a free latte, and quietly heading straight back home. [chuckle]"),
         (1, "[laugh] That is completely unhinged! We really have a corporate buzzword for getting a coffee?"),
@@ -164,7 +164,7 @@ CURATED_DIALOGUES: dict[str, list[tuple[int, str]]] = {
         (1, "Good idea. First up, world headlines."),
     ],
     "desk-bombing": [
-        (1, "Matthew, someone told me I committed 'desk bombing' yesterday."),
+        (1, "Vatzy, someone told me I committed 'desk bombing' yesterday."),
         (0, "[chuckle] Desk bombing? That sounds like a workplace crime. What did you do?"),
         (1, "I literally just walked over to someone's desk to ask a quick question without sending a message first!"),
         (0, "[laugh] The horror! Talking to a human in person. People have lost their minds."),
@@ -187,14 +187,14 @@ CURATED_DIALOGUES: dict[str, list[tuple[int, str]]] = {
         (1, "Right to business. Starting with world news."),
     ],
     "fauxductivity": [
-        (0, "I learned a new word today, Kelly: 'fauxductivity'."),
+        (0, "I learned a new word today, Mina: 'fauxductivity'."),
         (1, "Let me guess... spending two hours color-coding your inbox instead of working?"),
         (0, "Spot on. Full calendar blocks for 'deep strategic contemplation' while drinking espresso. [chuckle]"),
         (1, "[laugh] I feel personally targeted by that! Alright, real work starts now. What is on the wire?"),
         (0, "Plenty. Here are the day's major headlines."),
     ],
     "revenge-bedtime": [
-        (1, "Matthew, I was up until two in the morning last night in full 'revenge bedtime' mode."),
+        (1, "Vatzy, I was up until two in the morning last night in full 'revenge bedtime' mode."),
         (0, "[chuckle] Revenge against whom? Your own alarm clock?"),
         (1, "Against the entire workday! If my schedule controls my daylight, midnight belongs to me and my jigsaw puzzle."),
         (0, "[sigh] That is painfully relatable. Though your morning self definitely loses that war."),
@@ -210,7 +210,7 @@ CURATED_DIALOGUES: dict[str, list[tuple[int, str]]] = {
         (1, "Let's get into it. First up tonight..."),
     ],
     "micro-cations": [
-        (1, "Matthew, apparently everyone is trading two-week holidays for thirty-six-hour 'micro-cations'."),
+        (1, "Vatzy, apparently everyone is trading two-week holidays for thirty-six-hour 'micro-cations'."),
         (0, "Thirty-six hours? That barely covers packing, finding parking, and airport security!"),
         (1, "[laugh] Exactly! Fly in Friday night, eat one pastry, run past a museum, and fly right back."),
         (0, "[sigh] Sounds more exhausting than the work week. Let's take a proper breather with tonight's news."),
@@ -225,7 +225,7 @@ CURATED_DIALOGUES: dict[str, list[tuple[int, str]]] = {
         (1, "Right into the news. Top headlines first."),
     ],
     "dumbphone-revolution": [
-        (1, "Matthew, people are ditching their smartphones for twenty-dollar flip phones."),
+        (1, "Vatzy, people are ditching their smartphones for twenty-dollar flip phones."),
         (0, "Back to T9 texting and playing Snake on a black-and-green screen?"),
         (1, "Exactly! No notifications, no endless feeds, just a battery that lasts five days. [chuckle]"),
         (0, "[sigh] Honestly? That sounds kind of peaceful. But while we still have digital signals... let's check the news."),
@@ -305,7 +305,7 @@ def get_schedule_pair() -> tuple[TrendingTopic, TrendingTopic]:
 
 def build_trending_script(
     topic: TrendingTopic,
-    hosts: tuple[str, str] = ("Matthew", "Kelly"),
+    hosts: tuple[str, str] = ("Vatzy", "Mina"),
     news_lead: str = "world headlines",
 ) -> list[tuple[int, str]]:
     """Builds the 2-host script for a topic, customized with host names and bridge."""
@@ -325,7 +325,7 @@ def build_trending_script(
     h_a, h_b = hosts
     formatted: list[tuple[int, str]] = []
     for who, line in raw_turns:
-        text = line.replace("Kelly", h_b).replace("Matthew", h_a)
+        text = line.replace("Mina", h_b).replace("Kelly", h_b).replace("Vatzy", h_a).replace("Matthew", h_a)
         text = sanitize_text(text)
         formatted.append((who, text))
 
@@ -342,7 +342,7 @@ class DailyReviewDeck:
     morning_turns: list[tuple[int, str]]
     evening_topic: TrendingTopic
     evening_turns: list[tuple[int, str]]
-    hosts: tuple[str, str] = ("Matthew", "Kelly")
+    hosts: tuple[str, str] = ("Vatzy", "Mina")
 
     def format_terminal(self) -> str:
         h_a, h_b = self.hosts

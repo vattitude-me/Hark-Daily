@@ -70,7 +70,7 @@ Returns the operational health, active compute device, loaded model state, sampl
   "device": "mps",
   "sample_rate": 24000,
   "loaded": true,
-  "default_voice": "matthew_reference.wav",
+  "default_voice": "vatzy_reference.wav",
   "clips": 4
 }
 ```
@@ -113,18 +113,18 @@ Lists all available voice reference clips located on disk (`data/voices/`), thei
 ```json
 {
   "dir": "voice_service/data/voices",
-  "default": "matthew_reference.wav",
+  "default": "vatzy_reference.wav",
   "clips": [
     {
-      "name": "matthew_reference",
-      "file": "matthew_reference.wav",
-      "seconds": 7.49,
+      "name": "vatzy_reference",
+      "file": "vatzy_reference.wav",
+      "seconds": 12.61,
       "usable": true
     },
     {
-      "name": "kelly_reference",
-      "file": "kelly_reference.wav",
-      "seconds": 6.13,
+      "name": "mina_reference",
+      "file": "mina_reference.wav",
+      "seconds": 12.71,
       "usable": true
     }
   ]
@@ -169,7 +169,7 @@ Synthesizes a broadcast script into neural audio cloned from the requested perso
 ```json
 {
   "text": "Regular exercise does more than strengthen the heart. [[pause:0.5]] New research reveals it actually rewires cardiac nerves.",
-  "voice": "matthew_reference",
+  "voice": "vatzy_reference",
   "beat": 0.3
 }
 ```
@@ -185,7 +185,7 @@ Synthesizes a broadcast script into neural audio cloned from the requested perso
 * **Response Headers**:
   * `X-Sample-Rate`: `24000`
   * `X-Duration`: Audio length in seconds (e.g. `21.40`)
-  * `X-Voice`: Filename of the cloned voice reference (e.g. `matthew_reference.wav`)
+  * `X-Voice`: Filename of the cloned voice reference (e.g. `vatzy_reference.wav`)
   * `X-Format`: Active format (`wav` or `mp3`)
 * **Body**: Raw binary audio stream.
 
@@ -203,7 +203,7 @@ Synthesizes a broadcast script into neural audio cloned from the requested perso
 ```bash
 curl -X POST "http://127.0.0.1:8090/synthesize?format=mp3" \
   -H "Content-Type: application/json" \
-  -d '{"text": "Good morning. Here are the top stories.", "voice": "matthew_reference"}' \
+  -d '{"text": "Good morning. Here are the top stories.", "voice": "vatzy_reference"}' \
   --output story.mp3
 ```
 
@@ -213,7 +213,7 @@ import httpx
 
 payload = {
     "text": "Good morning. Here is the latest in science.",
-    "voice": "matthew_reference"
+    "voice": "vatzy_reference"
 }
 with httpx.Client(timeout=120.0) as client:
     resp = client.post("http://127.0.0.1:8090/synthesize?format=mp3", json=payload)
@@ -238,7 +238,7 @@ Renders a structured sample bulletin with synchronized span timings for interact
 ```json
 {
   "text": "Good morning! [[pause:0.4]] Here is your news bulletin.",
-  "voice": "matthew_reference",
+  "voice": "vatzy_reference",
   "beat": 0.3
 }
 ```
@@ -248,7 +248,7 @@ Renders a structured sample bulletin with synchronized span timings for interact
 #### Response (`200 OK`)
 ```json
 {
-  "voice": "matthew_reference.wav",
+  "voice": "vatzy_reference.wav",
   "sample_rate": 24000,
   "duration": 4.82,
   "spans": 2,
@@ -285,7 +285,7 @@ Renders a structured sample bulletin with synchronized span timings for interact
 ```bash
 curl -X POST http://127.0.0.1:8090/news/sample \
   -H "Content-Type: application/json" \
-  -d '{"voice": "matthew_reference"}'
+  -d '{"voice": "vatzy_reference"}'
 ```
 
 ---
@@ -309,7 +309,7 @@ Hark Daily publishes atomic briefing packs to Supabase. Web and mobile clients i
     * **United States (`us`)**: `top_us`, `markets_us`, `politics_us`, `entertainment_us`, `sports_us`.
     * **India (`in`)**: `top_in`, `markets_in`, `politics_in`, `entertainment_in`, `sports_in`.
   * `rank` (`integer`): Story ranking within the section (`1` to `5`).
-  * `voice` (`text`): Reference voice ID (`matthew_reference`, `kelly_reference`, or custom neural persona).
+  * `voice` (`text`): Reference voice ID (`vatzy_reference`, `mina_reference`, or custom neural persona).
   * `title` (`text`): Clean news headline.
   * `url` (`text`): Original article canonical URL.
   * `source` (`text`): Publisher attribution (e.g., `"The New York Times · Top stories"`, `"DD News · Top stories"`).
@@ -323,7 +323,7 @@ Hark Daily publishes atomic briefing packs to Supabase. Web and mobile clients i
 * **Endpoint**: `GET /rest/v1/podcast_clips?date=eq.{YYYY-MM-DD}&hosts=eq.{HOSTS}&select=*`
 * **Schema**:
   * `date` (`text`): Briefing date in ISO format (`YYYY-MM-DD`).
-  * `hosts` (`text`): Duo host identifiers (`matthew_reference+kelly_reference`).
+  * `hosts` (`text`): Duo host identifiers (`vatzy_reference+mina_reference`).
   * `clip_key` (`text`): Banter piece identifier (`pod_open_1..3`, `pod_tease_<section>`, `pod_bridge_<section>`, `pod_close_1..2`, `podcast_ready`).
   * `text` (`text`): Spoken dialogue transcript.
   * `duration` (`real`): Clip audio duration in seconds.

@@ -39,18 +39,31 @@ export GCE_MANAGE_VM="false"
 export GCE_INSTANCE=""
 export GCP_PROJECT=""
 export AGY_ENABLED="true"
-export AGY_MODEL="gemini-4-hydrogen-low"
+export AGY_MODEL="${AGY_MODEL:-gemini-helium-low}"
+export AGY_CONCURRENCY="${AGY_CONCURRENCY:-4}"
 export PODCAST_BATCH_DIALOGUES="true"
+export PODCAST_INCLUDE_TEASERS="${PODCAST_INCLUDE_TEASERS:-false}"
+export AUDIO_BITRATE="${AUDIO_BITRATE:-80}"
+if [ -x "$ROOT/voice_service/.venv-mlx/bin/uvicorn" ]; then
+  VOICE_UVICORN="$ROOT/voice_service/.venv-mlx/bin/uvicorn"
+  export VOICE_BACKEND="${VOICE_BACKEND:-qwen3_mlx}"
+  export QWEN_TTS_MODEL="${QWEN_TTS_MODEL:-mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit}"
+  export QWEN_TTS_BATCH_SIZE="${QWEN_TTS_BATCH_SIZE:-6}"
+  export VOICE_PACE="${VOICE_PACE:-1.0}"
+else
+  VOICE_UVICORN="$ROOT/voice_service/.venv/bin/uvicorn"
+  export VOICE_BACKEND="${VOICE_BACKEND:-chatterbox}"
+  export VOICE_PACE="${VOICE_PACE:-0.90}"
+fi
 export CHATTERBOX_VARIANT="standard"
 export VOICE_TOPIC_MODULATION="true"
 export VOICE_SERVICE_URL="http://127.0.0.1:8090"
 export VOICE_DIR="$ROOT/voice_service/data/voices"
 export PRELOAD_VOICE="1"
 export PODCAST_ENABLED="true"
-export PODCAST_HOSTS="matthew_reference,kelly_reference"
-export STORY_VOICE="matthew_reference+kelly_reference"
-export STORY_VOICES="matthew_reference+kelly_reference"
-export VOICE_PACE="0.90"
+export PODCAST_HOSTS="vatzy_reference,mina_reference"
+export STORY_VOICE="vatzy_reference+mina_reference"
+export STORY_VOICES="vatzy_reference+mina_reference"
 export VOICE_TEMPERATURE="0.78"
 export VOICE_TOP_P="0.96"
 export VOICE_REPETITION_PENALTY="1.15"
@@ -118,24 +131,43 @@ else
   VOICE_STOP_FILE="$(mktemp "${TMPDIR:-/tmp}/hark_voice_stop.XXXXXX")" && rm -f "$VOICE_STOP_FILE"
   VOICE_CHILD_PID_FILE="$(mktemp "${TMPDIR:-/tmp}/hark_voice_pid.XXXXXX")"
 
-  log "Starting local Chatterbox (standard non-Turbo) voice service on Apple Silicon MPS (max ${VOICE_MAX_REQUESTS} reqs/worker)..."
-  cd "$ROOT/voice_service"
-  (
-    while [ ! -f "$VOICE_STOP_FILE" ]; do
-      .venv/bin/uvicorn api.app:app \
-        --host 127.0.0.1 \
-        --port 8090 \
-        --limit-max-requests "$VOICE_MAX_REQUESTS" \
-        --timeout-graceful-shutdown 120 \
-        >> "$SERVICE_LOG" 2>&1 &
-      UVICORN_PID=$!
-      echo "$UVICORN_PID" > "$VOICE_CHILD_PID_FILE"
-      wait "$UVICORN_PID" || true
-      [ -f "$VOICE_STOP_FILE" ] && break
-      sleep 1
-    done
-  ) &
-  VOICE_PID=$!
+  if [ "$VOICE_BACKEND" = "qwen3_mlx" ]; then
+    log "Starting local Qwen3-TTS MLX voice service ($QWEN_TTS_MODEL) on Apple Silicon..."
+    cd "$ROOT/voice_service"
+    (
+      while [ ! -f "$VOICE_STOP_FILE" ]; do
+        "$VOICE_UVICORN" api.app:app \
+          --host 127.0.0.1 \
+          --port 8090 \
+          >> "$SERVICE_LOG" 2>&1 &
+        UVICORN_PID=$!
+        echo "$UVICORN_PID" > "$VOICE_CHILD_PID_FILE"
+        wait "$UVICORN_PID" || true
+        [ -f "$VOICE_STOP_FILE" ] && break
+        sleep 1
+      done
+    ) &
+    VOICE_PID=$!
+  else
+    log "Starting local Chatterbox (standard non-Turbo) voice service on Apple Silicon MPS (max ${VOICE_MAX_REQUESTS} reqs/worker)..."
+    cd "$ROOT/voice_service"
+    (
+      while [ ! -f "$VOICE_STOP_FILE" ]; do
+        "$VOICE_UVICORN" api.app:app \
+          --host 127.0.0.1 \
+          --port 8090 \
+          --limit-max-requests "$VOICE_MAX_REQUESTS" \
+          --timeout-graceful-shutdown 120 \
+          >> "$SERVICE_LOG" 2>&1 &
+        UVICORN_PID=$!
+        echo "$UVICORN_PID" > "$VOICE_CHILD_PID_FILE"
+        wait "$UVICORN_PID" || true
+        [ -f "$VOICE_STOP_FILE" ] && break
+        sleep 1
+      done
+    ) &
+    VOICE_PID=$!
+  fi
 
   # Wait for local voice service to report healthy
   log "Waiting for local voice service at http://127.0.0.1:8090/health..."

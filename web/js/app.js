@@ -368,7 +368,7 @@ function renderHeader() {
     if (isPodcast) {
       const storyCount = b?.stories?.length || 23;
       const mins = Math.max(1, Math.round((b?.duration || 540) / 60));
-      sub.textContent = `${storyCount} stories, ${mins} min · Voiced by AI Duo (Matthew & Kelly) · Listen anywhere`;
+      sub.textContent = `${storyCount} stories, ${mins} min · Voiced by AI Duo (Vatzy & Mina) · Listen anywhere`;
     } else {
       const baseSummary = b ? summaryLine(b) : 'Your news, read aloud each morning.';
       sub.textContent = b ? `${baseSummary} · Read by ${activeVoice.name}` : baseSummary;
@@ -847,7 +847,7 @@ function renderPersonas() {
   const hintEl = $('narratorSheetHint');
   if (hintEl) {
     hintEl.textContent = isPodcast
-      ? 'Podcast mode uses pre-selected co-hosts (AI Duo: Matthew & Kelly). Switch to Full Brief on the player to customize your narrator.'
+      ? 'Podcast mode uses pre-selected co-hosts (AI Duo: Vatzy & Mina). Switch to Full Brief on the player to customize your narrator.'
       : 'In Full Brief mode, one narrator reads each story. Pick who you\'d like to hear.';
   }
   row.replaceChildren(...VOICES.map((v) => {
@@ -1887,13 +1887,30 @@ async function loadStoryPack(day) {
   const targetDay = day || today;
   const targetEd = state.edition || 'ca';
   try {
-    // Parallelize settings and day queries concurrently
-    const [{ settings }, rows, notes, podcastClips] = await Promise.all([
-      api.settings(),
-      api.storyAudio(targetDay),
-      api.voiceNotes(targetDay),
-      podcastOn() ? api.podcastClips(targetDay).catch(() => []) : Promise.resolve([])
-    ]);
+    // Try single-GET per-edition CDN manifest in parallel with user settings first.
+    const settingsPromise = api.settings();
+    const fastPack = typeof api.storyPackFast === 'function'
+      ? await api.storyPackFast(targetDay, targetEd).catch(() => null)
+      : null;
+
+    let settings;
+    let rows;
+    let notes;
+    let podcastClips;
+    if (fastPack && fastPack.rows?.length) {
+      ({ settings } = await settingsPromise);
+      rows = fastPack.rows;
+      notes = fastPack.notes || [];
+      podcastClips = podcastOn() ? (fastPack.podcastClips || []) : [];
+    } else {
+      // Fall back to parallel PostgREST queries when CDN pack is missing or stale.
+      [{ settings }, rows, notes, podcastClips] = await Promise.all([
+        settingsPromise,
+        api.storyAudio(targetDay),
+        api.voiceNotes(targetDay),
+        podcastOn() ? api.podcastClips(targetDay).catch(() => []) : Promise.resolve([])
+      ]);
+    }
 
     let date = targetDay;
     let actualRows = rows;
@@ -1935,8 +1952,10 @@ async function loadStoryPack(day) {
     }
     if (!actualRows.length) return null;
 
+    const hasVatzyMina = actualRows.some((r) => r.voice === 'vatzy_reference+mina_reference')
+      || actualPodcast.some((c) => c.hosts === 'vatzy_reference+mina_reference');
     const effectiveVoice = (activeMode() === 'podcast' || targetInfo.script?.includes('['))
-      ? 'matthew_reference+kelly_reference'
+      ? (hasVatzyMina ? 'vatzy_reference+mina_reference' : 'matthew_reference+kelly_reference')
       : settings.voice;
     const briefing = buildPackBriefing(actualRows, settings, {
       date,
@@ -1957,7 +1976,7 @@ async function loadStoryPack(day) {
     if (!briefing) return null;
     // A day is playable only once its narrator's clips and framing are all published. Without this
     // a pack that is mid-recording, or being re-recorded, plays two voices inside one brief.
-    // For single narrators (e.g. Matthew), enforce framing notes readiness in voice_notes.
+    // For single narrators (e.g. Vatzy), enforce framing notes readiness in voice_notes.
     // For podcast / duo briefings, readiness is governed by podcast_clips and story_audio rows.
     const isPodcast = activeMode() === 'podcast' || briefing.mode === 'podcast';
     const hosts = (briefing.voice?.id || '').split('+').filter(Boolean);
@@ -4380,16 +4399,14 @@ async function init() {
     }
   });
   try {
-    let session = null;
-    try {
-      const withTimeout = (promise, ms, fallback = null) =>
-        Promise.race([
-          promise,
-          new Promise((resolve) => setTimeout(() => resolve(fallback), ms))
-        ]);
-      session = await withTimeout(api.session(), 3000, null);
-    } catch { /* offline or timeout */ }
+    const withTimeout = (promise, ms, fallback = null) =>
+      Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(() => resolve(fallback), ms))
+      ]);
+    const sessionTask = withTimeout(api.session(), 3000, null).catch(() => null);
     await enterApp();
+    await sessionTask;
   } catch (err) {
     recordError(err, 'app.init');
     await enterApp();

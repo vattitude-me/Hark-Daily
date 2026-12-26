@@ -146,7 +146,7 @@ def ai_provider_chain(
     """Ordered (model, url, token, provider_label) chain: Antigravity CLI -> Groq -> Local LLM -> Gemini."""
     models: list[tuple[str, str, str, str]] = []
     if getattr(cfg, "agy_enabled", False) and bin_lookup():
-        agy_model = getattr(cfg, "agy_model", "gemini-4-hydrogen-low") or "gemini-4-hydrogen-low"
+        agy_model = getattr(cfg, "agy_model", "gemini-helium-low") or "gemini-helium-low"
         models.append((agy_model, AGY_CLI_URL, "agy", "AntigravityCLI"))
     if getattr(cfg, "groq_api_key", None):
         models += [(m, GROQ_URL, cfg.groq_api_key, "Groq") for m in cfg.groq_models]

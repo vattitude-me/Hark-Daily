@@ -620,4 +620,45 @@ def test_voice_scripts_reuses_audio_when_rank_shifts(store, monkeypatch):
     assert rows[0]["audio_path"] == "stories/2026-10-07/science-1-him_reference-abc.mp3"
 
 
+def test_publish_showcase_writes_compact_per_edition_manifests_and_dates(cfg, store):
+    from app import showcase
+
+    day = "2026-12-26"
+    for sec in ("top", "top_us", "top_in", "ai", "science"):
+        store.insert("story_audio", {
+            "date": day, "section": sec, "rank": 1, "voice": "matthew_reference+kelly_reference",
+            "title": f"Story {sec}", "url": f"https://example.com/{sec}",
+            "source": "Src", "script": "Script", "duration": 20.0,
+            "audio_path": f"stories/{day}/{sec}-1.mp3",
+        })
+    for key in ("podcast_ready", "pod_open_1", "pod_open_ca_1", "pod_open_us_1", "pod_open_in_1",
+                "pod_bridge_top", "pod_bridge_top_us", "pod_bridge_top_in", "pod_bridge_ai", "pod_close_1"):
+        store.insert("podcast_clips", {
+            "date": day, "hosts": "matthew_reference+kelly_reference", "clip_key": key,
+            "text": key, "duration": 5.0, "audio_path": f"podcast/{day}/{key}.mp3", "writer": "test",
+        })
+
+    asyncio.run(showcase.publish_showcase(cfg, store, day=day, voice="matthew_reference+kelly_reference"))
+
+    assert "showcase/pack-ca.json" in store.objects
+    assert "showcase/pack-us.json" in store.objects
+    assert "showcase/pack-in.json" in store.objects
+    assert f"showcase/pack-ca-{day}.json" in store.objects
+    assert "showcase/dates.json" in store.objects
+
+    import json
+    full_bytes = store.objects["showcase/pack.json"]
+    ca_bytes = store.objects["showcase/pack-ca.json"]
+    us_data = json.loads(store.objects["showcase/pack-us.json"])
+    assert len(ca_bytes) < len(full_bytes)
+    assert {r["section"] for r in us_data["story_audio"]} == {"top_us", "ai", "science"}
+    us_pod_keys = {c["clip_key"] for c in us_data["podcast_clips"]}
+    assert "pod_open_us_1" in us_pod_keys and "pod_bridge_top_us" in us_pod_keys
+    assert "pod_open_in_1" not in us_pod_keys and "pod_bridge_top_in" not in us_pod_keys
+    dates_data = json.loads(store.objects["showcase/dates.json"])
+    assert day in dates_data["dates"]
+    assert day in dates_data["by_edition"]["in"]
+
+
+
 

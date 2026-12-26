@@ -66,7 +66,9 @@ export function lineup(settings) {
 export function clipUrl(path) {
   if (!path) return '';
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
-  const cleanPath = path.replace(/matthew_reference_kelly_reference/g, 'matthew_reference__kelly_reference');
+  const cleanPath = path
+    .replace(/vatzy_reference_mina_reference/g, 'vatzy_reference__mina_reference')
+    .replace(/matthew_reference_kelly_reference/g, 'matthew_reference__kelly_reference');
   return `${SUPABASE_URL}/storage/v1/object/public/briefings/${cleanPath}`;
 }
 
@@ -140,7 +142,7 @@ export function voiceNormalize(text) {
 }
 
 /**
- * Parse speaker-labeled podcast dialogue lines (`[Matthew] ...` / `[Kelly] ...`).
+ * Parse speaker-labeled podcast dialogue lines (`[Vatzy] ...` / `[Mina] ...`).
  * Returns an array of `{ speaker, text }` objects when dialogue turns are present, or `null` otherwise.
  */
 export function parseDialogueTurns(scriptText) {
@@ -156,7 +158,7 @@ export function parseDialogueTurns(scriptText) {
       const esc = spk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       let body = m[2].trim();
       const dupLabelRe = new RegExp(
-        `^(?:(?:\\*\\*|__)?\\[(?:${esc}|Matthew|Kelly|Host(?:\\s*[AB12])?|Speaker\\s*[AB12]?|Narrator|a|b)\\](?:\\*\\*|__)?(?:\\s*:\\s*(?:\\*\\*|__)?|\\s+[-–—]\\s+)?\\s*|(?:\\*\\*|__)?(?:${esc}|Matthew|Kelly|Host(?:\\s*[AB12])?|Speaker\\s*[AB12]?|Narrator|a|b)\\s*(?:(?:\\*\\*|__)\\s*:|:\\s*(?:\\*\\*|__)?)\\s*|(?:\\*\\*|__)(?:${esc}|Matthew|Kelly|Host(?:\\s*[AB12])?|Speaker\\s*[AB12]?|Narrator)(?:\\*\\*|__)\\s*[-–—]\\s*)`,
+        `^(?:(?:\\*\\*|__)?\\[(?:${esc}|Vatzy|Mina|Matthew|Kelly|Host(?:\\s*[AB12])?|Speaker\\s*[AB12]?|Narrator|a|b)\\](?:\\*\\*|__)?(?:\\s*:\\s*(?:\\*\\*|__)?|\\s+[-–—]\\s+)?\\s*|(?:\\*\\*|__)?(?:${esc}|Vatzy|Mina|Matthew|Kelly|Host(?:\\s*[AB12])?|Speaker\\s*[AB12]?|Narrator|a|b)\\s*(?:(?:\\*\\*|__)\\s*:|:\\s*(?:\\*\\*|__)?)\\s*|(?:\\*\\*|__)(?:${esc}|Vatzy|Mina|Matthew|Kelly|Host(?:\\s*[AB12])?|Speaker\\s*[AB12]?|Narrator)(?:\\*\\*|__)\\s*[-–—]\\s*)`,
         'i',
       );
       while (dupLabelRe.test(body)) {
@@ -174,7 +176,7 @@ export function parseDialogueTurns(scriptText) {
 
 /**
  * Extract clean body summary from broadcast script by stripping repeated headline,
- * speaker tags (`[Matthew]`, `[Kelly]`), podcast banter connectors, and editorial prefixes.
+ * speaker tags (`[Vatzy]`, `[Mina]`), podcast banter connectors, and editorial prefixes.
  */
 export function stripHeadlineAndFiller(headline, scriptOrSummary) {
   let text = (scriptOrSummary || '').trim();
@@ -202,6 +204,7 @@ export function pickVoice(rows, chosen) {
   const ids = (rows || []).map((r) => r.voice).filter(Boolean);
   if (!ids.length) return null;
   if (chosen && ids.includes(chosen)) return chosen;
+  if (ids.includes('vatzy_reference+mina_reference')) return 'vatzy_reference+mina_reference';
   if (ids.includes('matthew_reference+kelly_reference')) return 'matthew_reference+kelly_reference';
   const counts = new Map();
   for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
@@ -475,7 +478,7 @@ export function buildBriefing(rows, settings, {
   edition = 'ca',
 } = {}) {
   const isRapid = mode === 'rapid';
-  const podVoice = (podcastClips || []).find((c) => c.clip_key === PODCAST_READY_KEY)?.hosts || 'matthew_reference+kelly_reference';
+  const podVoice = (podcastClips || []).find((c) => c.clip_key === PODCAST_READY_KEY)?.hosts || 'vatzy_reference+mina_reference';
   const effectiveVoice = mode === 'podcast' ? podVoice : voice;
   const id = pickVoice(rows, effectiveVoice);
   let order;
@@ -500,7 +503,9 @@ export function buildBriefing(rows, settings, {
   // Normalize targetStory if it is a pure 8-char key ("c80758f3") or includes a trailing hash ("ai-4-c80758f3")
   let normalizedTargetStory = targetStory ? String(targetStory).trim() : null;
   let effectiveHash = targetHash ? String(targetHash).trim().toLowerCase() : null;
-  const normAudio = (p) => (p || '').replace(/matthew_reference_kelly_reference/g, 'matthew_reference__kelly_reference');
+  const normAudio = (p) => (p || '')
+    .replace(/vatzy_reference_mina_reference/g, 'vatzy_reference__mina_reference')
+    .replace(/matthew_reference_kelly_reference/g, 'matthew_reference__kelly_reference');
 
   if (!effectiveHash && targetAudio) {
     const audioHashMatch = targetAudio.match(/-([0-9a-f]{8})\.mp3$/i);
@@ -528,14 +533,16 @@ export function buildBriefing(rows, settings, {
   let matchedRow = null;
 
   if (effectiveHash) {
-    matchedRow = (rows || []).find((r) => r.voice === 'matthew_reference+kelly_reference' && storyKey(r) === effectiveHash)
+    matchedRow = (rows || []).find((r) => r.voice === 'vatzy_reference+mina_reference' && storyKey(r) === effectiveHash)
+      || (rows || []).find((r) => r.voice === 'matthew_reference+kelly_reference' && storyKey(r) === effectiveHash)
       || (rows || []).find((r) => r.script && r.script.includes('[') && storyKey(r) === effectiveHash)
       || (rows || []).find((r) => (!id || r.voice === id) && storyKey(r) === effectiveHash)
       || (rows || []).find((r) => storyKey(r) === effectiveHash);
   }
 
   if (!matchedRow && targetTitle) {
-    matchedRow = (rows || []).find((r) => r.voice === 'matthew_reference+kelly_reference' && titlesMatch(r.title, targetTitle))
+    matchedRow = (rows || []).find((r) => r.voice === 'vatzy_reference+mina_reference' && titlesMatch(r.title, targetTitle))
+      || (rows || []).find((r) => r.voice === 'matthew_reference+kelly_reference' && titlesMatch(r.title, targetTitle))
       || (rows || []).find((r) => r.script && r.script.includes('[') && titlesMatch(r.title, targetTitle))
       || (rows || []).find((r) => (!id || r.voice === id) && titlesMatch(r.title, targetTitle))
       || (rows || []).find((r) => titlesMatch(r.title, targetTitle));
@@ -543,7 +550,8 @@ export function buildBriefing(rows, settings, {
 
   if (!matchedRow && targetAudio) {
     const targetClean = normAudio(targetAudio);
-    matchedRow = (rows || []).find((r) => r.voice === 'matthew_reference+kelly_reference' && normAudio(r.audio_path) === targetClean)
+    matchedRow = (rows || []).find((r) => r.voice === 'vatzy_reference+mina_reference' && normAudio(r.audio_path) === targetClean)
+      || (rows || []).find((r) => r.voice === 'matthew_reference+kelly_reference' && normAudio(r.audio_path) === targetClean)
       || (rows || []).find((r) => normAudio(r.audio_path) === targetClean);
   }
 

@@ -75,7 +75,8 @@ class Config:
     bucket: str = os.getenv("SUPABASE_BUCKET", "briefings")
     # Antigravity CLI (local always-on Mac PC agent CLI) — primary zero-cost AI scriptwriter
     agy_enabled: bool = _bool("AGY_ENABLED", True)
-    agy_model: str = os.getenv("AGY_MODEL", "gemini-4-hydrogen-low").strip()
+    agy_model: str = os.getenv("AGY_MODEL", "gemini-helium-low").strip()
+    agy_concurrency: int = int(os.getenv("AGY_CONCURRENCY", "4"))
     # Groq writes the summaries; each model has its own free-tier limits, so we fall through the list.
     groq_api_key: str | None = os.getenv("GROQ_API_KEY") or None
     groq_models: tuple[str, ...] = _list("GROQ_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b")
@@ -100,16 +101,18 @@ class Config:
     voice_top_p: float = float(os.getenv("VOICE_TOP_P", "0.96"))
     voice_repetition_penalty: float = float(os.getenv("VOICE_REPETITION_PENALTY", "1.15"))
     voice_exaggeration: float = float(os.getenv("VOICE_EXAGGERATION", "0.50"))
-    story_voice: str = os.getenv("STORY_VOICE", "matthew_reference+kelly_reference")
+    story_voice: str = os.getenv("STORY_VOICE", "vatzy_reference+mina_reference")
     # Every voice the pack renders each day. A listener hears the one they picked, and the
     # clips are shared, so the cost is stories × voices rather than × listeners.
-    story_voices: tuple[str, ...] = _list("STORY_VOICES", "matthew_reference+kelly_reference")
+    story_voices: tuple[str, ...] = _list("STORY_VOICES", "vatzy_reference+mina_reference")
     stories_per_section: int = int(os.getenv("STORIES_PER_SECTION", "5"))
     # Podcast mode: two hosts chat around the news. The flag is the kill switch (server side:
     # nothing is generated and the app hides the mode); the hosts are any two voice ids.
     podcast_enabled: bool = _bool("PODCAST_ENABLED", True)
-    podcast_hosts: tuple[str, ...] = _list("PODCAST_HOSTS", "matthew_reference,kelly_reference")[:2]
+    podcast_hosts: tuple[str, ...] = _list("PODCAST_HOSTS", "vatzy_reference,mina_reference")[:2]
     podcast_batch_dialogues: bool = _bool("PODCAST_BATCH_DIALOGUES", True)
+    podcast_include_teasers: bool = _bool("PODCAST_INCLUDE_TEASERS", False)
+    audio_bitrate: int = int(os.getenv("AUDIO_BITRATE", "80"))
     # GCE VM automated lifecycle (Chatterbox-Turbo on-demand GPU VM)
     gcp_project: str = os.getenv("GCP_PROJECT", "project-67937e0a-4d2d-43ea-9ba")
     gce_zone: str = os.getenv("GCE_ZONE", "us-central1-c")

@@ -46,8 +46,10 @@ SECTIONS: dict[str, dict] = {
 # AI and Science are shared universally; Tech and Markets are regionalized.
 EDITION_FEEDS: dict[str, dict] = {
     # United States
-    "top_us":           {"title": "Top stories",          "provider": "New York Times",   "feed": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml", "edition": "us"},
-    "markets_us":       {"title": "Markets",              "provider": "MarketWatch",      "feed": "https://feeds.content.dowjones.io/public/rss/mw_topstories", "edition": "us"},
+    "top_us":           {"title": "Top stories",          "provider": "NPR News",         "feed": "https://feeds.npr.org/1001/rss.xml",
+                         "fallback_provider": "CBS News", "fallback_feed": "https://www.cbsnews.com/latest/rss/main", "edition": "us"},
+    "markets_us":       {"title": "Markets",              "provider": "CNBC",             "feed": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
+                         "fallback_provider": "CNBC Finance", "fallback_feed": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "edition": "us"},
     "tech_us":          {"title": "Tech",                 "provider": "The Verge",        "feed": "https://www.theverge.com/rss/index.xml", "edition": "us"},
     "politics_us":      {"title": "Politics",             "provider": "NPR Politics",     "feed": "https://feeds.npr.org/1014/rss.xml", "edition": "us"},
     "entertainment_us": {"title": "Entertainment",        "provider": "Variety",          "feed": "https://variety.com/feed/", "edition": "us"},
@@ -60,7 +62,8 @@ EDITION_FEEDS: dict[str, dict] = {
     "tech_in":          {"title": "Tech",                 "provider": "ET Tech",          "feed": "https://economictimes.indiatimes.com/tech/rssfeeds/13357270.cms", "edition": "in"},
     "politics_in":      {"title": "Politics",             "provider": "Indian Express",   "feed": "https://indianexpress.com/section/political-pulse/feed/", "edition": "in"},
     "entertainment_in": {"title": "Entertainment",        "provider": "Indian Express",   "feed": "https://indianexpress.com/section/entertainment/feed/", "edition": "in"},
-    "sports_in":        {"title": "Cricket & Sports",     "provider": "ESPNcricinfo",     "feed": "https://www.espncricinfo.com/rss/content/story/feeds/0.xml", "edition": "in"},
+    "sports_in":        {"title": "Cricket & Sports",     "provider": "Indian Express",   "feed": "https://indianexpress.com/section/sports/feed/",
+                         "fallback_provider": "The Hindu", "fallback_feed": "https://www.thehindu.com/sport/feeder/default.rss", "edition": "in"},
 }
 
 ALL_SECTIONS: dict[str, dict] = {**SECTIONS, **EDITION_FEEDS}

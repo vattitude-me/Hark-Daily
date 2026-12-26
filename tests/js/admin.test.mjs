@@ -94,13 +94,13 @@ test('dayLabel identifies today, yesterday, and past dates', () => {
 test('formatExecutiveRunReport produces structured summary for WhatsApp/Email', () => {
   const mockPack = {
     clips: [
-      { section: 'top', rank: 1, duration: 65, voice: 'matthew_reference+kelly_reference' },
-      { section: 'ai', rank: 1, duration: 80, voice: 'matthew_reference+kelly_reference' },
-      { section: 'tech', rank: 1, duration: 75, voice: 'matthew_reference+kelly_reference' },
-      { section: 'top_us', rank: 1, duration: 70, voice: 'matthew_reference+kelly_reference' },
-      { section: 'top_in', rank: 1, duration: 60, voice: 'matthew_reference+kelly_reference' },
+      { section: 'top', rank: 1, duration: 65, voice: 'vatzy_reference+mina_reference' },
+      { section: 'ai', rank: 1, duration: 80, voice: 'vatzy_reference+mina_reference' },
+      { section: 'tech', rank: 1, duration: 75, voice: 'vatzy_reference+mina_reference' },
+      { section: 'top_us', rank: 1, duration: 70, voice: 'vatzy_reference+mina_reference' },
+      { section: 'top_in', rank: 1, duration: 60, voice: 'vatzy_reference+mina_reference' },
     ],
-    notes: [{ note_key: 'pack_ready', duration: 0, voice: 'matthew_reference+kelly_reference' }],
+    notes: [{ note_key: 'pack_ready', duration: 0, voice: 'vatzy_reference+mina_reference' }],
     podcastClips: [
       { clip_key: 'pod_open_v1', duration: 18 },
       { clip_key: 'pod_bridge_ai', duration: 4 },
@@ -129,7 +129,7 @@ test('formatExecutiveRunReport produces structured summary for WhatsApp/Email', 
   assert.match(report, /Canada Edition \(CA\)/);
   assert.match(report, /United States Edition \(US\)/);
   assert.match(report, /India Edition \(IN\)/);
-  assert.match(report, /Matthew & Kelly/);
+  assert.match(report, /Vatzy & Mina/);
   assert.match(report, /Framing Clips: 3 segments/);
   assert.match(report, /Took 3m 42s/);
   assert.match(report, /https:\/\/hark\.vattitude\.ca\//);

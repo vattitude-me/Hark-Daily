@@ -171,7 +171,7 @@ def test_edition_sections_mapping():
             assert s in ALL_SECTIONS
             assert ALL_SECTIONS[s]["feed"].startswith("https://")
 
-    # Canada has CBC Business (markets), US has MarketWatch (markets_us), India has ET Markets (markets_in)
+    # Canada has CBC Business (markets), US has CNBC (markets_us), India has ET Markets (markets_in)
     assert EDITION_SECTIONS["ca"] == ["top", "markets", "ai", "tech", "politics", "entertainment", "science", "sports"]
     assert EDITION_SECTIONS["us"] == ["top_us", "markets_us", "ai", "tech_us", "politics_us", "entertainment_us", "science", "sports_us"]
     assert EDITION_SECTIONS["in"] == ["top_in", "markets_in", "ai", "tech_in", "politics_in", "entertainment_in", "science", "sports_in"]
@@ -279,7 +279,12 @@ def test_india_top_stories_uses_dd_news_with_fallback():
     assert ALL_SECTIONS["tech_in"]["provider"] == "ET Tech"
     assert ALL_SECTIONS["politics_in"]["provider"] == "Indian Express"
     assert ALL_SECTIONS["entertainment_in"]["provider"] == "Indian Express"
-    assert ALL_SECTIONS["sports_in"]["provider"] == "ESPNcricinfo"
+    assert ALL_SECTIONS["sports_in"]["provider"] == "Indian Express"
+    assert fallback_source_for("sports_in")["url"] == "https://www.thehindu.com/sport/feeder/default.rss"
+    assert ALL_SECTIONS["top_us"]["provider"] == "NPR News"
+    assert fallback_source_for("top_us")["url"] == "https://www.cbsnews.com/latest/rss/main"
+    assert ALL_SECTIONS["markets_us"]["provider"] == "CNBC"
+    assert "cnbc.com" in fallback_source_for("markets_us")["url"]
 
 
 

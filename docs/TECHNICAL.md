@@ -34,7 +34,7 @@ US and India section keys have a suffix, for example `top_us` and `markets_in`. 
 
 - Each article is downloaded and reduced to a title, lead image and body text.
 - A summarizer strips datelines and captions, then picks 2 or 3 key sentences. A script runs about 22 seconds.
-- A dialogue writer produces the two-host conversation. Matthew gives the facts. Kelly adds the angle or what it means. Each turn is 20 words or fewer. The pieces are:
+- A dialogue writer produces the two-host conversation. Vatzy gives the facts. Mina adds the angle or what it means. Each turn stays punchy and conversational. The pieces are:
   - `pod_open_*`, the opening
   - `pod_tease_<section>`, a reaction to the section's top story
   - `pod_bridge_<section>`, the lead-in to a section
@@ -44,13 +44,12 @@ US and India section keys have a suffix, for example `top_us` and `markets_in`. 
 
 ## 3. Voice synthesis
 
-A local service runs the Chatterbox-Turbo model. The pipeline starts it before a run and stops it after.
+A local service runs the `Qwen3-TTS-12Hz-1.7B-Base-8bit` model via Apple Silicon MLX (with Chatterbox-Turbo fallback). The pipeline starts it before a run and stops it after.
 
-- Voices are Matthew (`matthew_reference`) and Kelly (`kelly_reference`).
-- A full run (3 editions, about 35 stories and 20 dialogue pieces) takes 15 to 20 minutes.
-- Long scripts are split at sentence ends and joined at zero crossings, so there are no clicks.
-- A pronunciation lexicon fixes names, acronyms and numbers.
-- Clips are encoded as 64 kbps MP3.
+- Voices are Vatzy (`vatzy_reference`) and Mina (`mina_reference`), with optional `styles/*_sober.wav` registers enrolled via `voice_service/scripts/prepare_voice.py`.
+- Long spans are capped at 24 words with an automatic speaker-similarity guard so both hosts stay locked to their reference voices.
+- A pronunciation lexicon fixes names, acronyms and numbers, with Qwen-native acronym joining.
+- Clips are broadcast-mastered to `-16 LUFS` and encoded as 80 kbps MP3.
 
 The service exposes a small HTTP API: a health check, a list of voices, and a synthesize call that returns MP3 bytes for a given text and voice.
 

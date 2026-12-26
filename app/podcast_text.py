@@ -85,6 +85,20 @@ SLOP_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bwhat's\s+buzzing\s+in\b", re.I), "the latest in"),
     (re.compile(r"\bgame[- ]changer\b", re.I), "big deal"),
     (re.compile(r"\bneedless\s+to\s+say\b", re.I), "of course"),
+    (re.compile(r"\b(?:and\s+)?here's\s+the\s+kicker\b", re.I), "here's the catch"),
+    (re.compile(r"\bonly\s+time\s+will\s+tell\b", re.I), "we'll see how it plays out"),
+    (re.compile(r"\btime\s+will\s+tell\b", re.I), "we'll see how it plays out"),
+    (re.compile(r"\ba\s+stark\s+reminder\b", re.I), "a clear reminder"),
+    (re.compile(r"\bsending\s+shockwaves\b", re.I), "shaking things up"),
+    (re.compile(r"\bmaking\s+waves\b", re.I), "getting attention"),
+    (re.compile(r"\bit's\s+worth\s+noting(?:\s+that)?\b", re.I), "notably,"),
+    (re.compile(r"\bat\s+the\s+end\s+of\s+the\s+day\b", re.I), "ultimately"),
+    (re.compile(r"\bthe\s+real\s+story\s+here\b", re.I), "what matters here"),
+    (re.compile(r"\breshaping\s+the\s+landscape\b", re.I), "changing the picture"),
+    (re.compile(r"\ba\s+double[- ]edged\s+sword\b", re.I), "a mixed bag"),
+    (re.compile(r"\bremains\s+to\s+be\s+seen\b", re.I), "is still unclear"),
+    (re.compile(r"\braises\s+(?:big|serious)\s+questions\b", re.I), "leaves real questions"),
+    (re.compile(r"\bin\s+a\s+world\s+where\b", re.I), "right now"),
 ]
 
 ALIEN_BRIDGE_TERMS: dict[str, re.Pattern] = {
@@ -116,7 +130,7 @@ ALIEN_BRIDGE_TERMS: dict[str, re.Pattern] = {
     "top": re.compile(r"\b(financial markets?|markets?|wall street|stocks?|sports?|entertainment|hollywood)\b", re.I),
 }
 
-_SPEAKER_TAG = re.compile(r"\[(Matthew|Kelly|Host|Speaker\s*\d+)\]\s*", re.I)
+_SPEAKER_TAG = re.compile(r"\[(Vatzy|Mina|Matthew|Kelly|Host|Speaker\s*\d+)\]\s*", re.I)
 
 _ABBR_SPLIT_PROTECT = re.compile(
     r"\b("
@@ -237,19 +251,19 @@ def strip_tags(text: str) -> str:
     return _clean(_TAG.sub(" ", text))
 
 
-def strip_speaker_prefix(text: str, hosts: tuple[str, str] = ("Matthew", "Kelly")) -> str:
-    """Strip accidental leading speaker labels (e.g. 'Kelly:', '[Matthew]', '**Kelly:**')."""
+def strip_speaker_prefix(text: str, hosts: tuple[str, str] = ("Vatzy", "Mina")) -> str:
+    """Strip accidental leading speaker labels (e.g. 'Mina:', '[Vatzy]', '**Mina:**', legacy labels)."""
     cleaned = _clean(text)
     if not cleaned:
         return ""
     host_names: list[str] = []
     seen_lower: set[str] = set()
-    for name in (*hosts, "Matthew", "Kelly"):
+    for name in (*hosts, "Vatzy", "Mina", "Matthew", "Kelly"):
         n = str(name or "").strip()
         if n and n.lower() not in seen_lower:
             seen_lower.add(n.lower())
             host_names.append(re.escape(n))
-    names_alt = "|".join(host_names) if host_names else "Matthew|Kelly"
+    names_alt = "|".join(host_names) if host_names else "Vatzy|Mina|Matthew|Kelly"
     generic_roles = r"Host(?:\s*[AB12])?|Speaker\s*[AB12]?|Narrator"
     all_labels = rf"{names_alt}|{generic_roles}|a|b"
     named_labels = rf"{names_alt}|{generic_roles}"
@@ -275,7 +289,7 @@ def strip_speaker_prefix(text: str, hosts: tuple[str, str] = ("Matthew", "Kelly"
     return cleaned
 
 
-def sanitize_turn_text(raw_text: str, hosts: tuple[str, str] = ("Matthew", "Kelly")) -> str:
+def sanitize_turn_text(raw_text: str, hosts: tuple[str, str] = ("Vatzy", "Mina")) -> str:
     """Normalize tags, strip speaker labels/AI slop/shorthand for one spoken turn."""
     text = strip_speaker_prefix(raw_text, hosts)
     text = _clean(_TAG.sub(lambda m: f"[{m.group(1).lower()}]", text))
@@ -297,7 +311,7 @@ def _enforce_host_identity(text: str, who: str, hosts: tuple[str, str]) -> str |
 
 
 def validate_turns(raw, kind: str, section: str | None = None,
-                   hosts: tuple[str, str] = ("Matthew", "Kelly")) -> list[Turn] | None:
+                   hosts: tuple[str, str] = ("Vatzy", "Mina")) -> list[Turn] | None:
     """Validate and normalize AI banter JSON for one piece, or return None on rule violation."""
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_TURNS[kind]:
         return None
@@ -392,6 +406,6 @@ def _split_sentences(text: str) -> list[str]:
     return out
 
 
-def transcript(turns: list[Turn], hosts: tuple[str, str] = ("Matthew", "Kelly")) -> str:
+def transcript(turns: list[Turn], hosts: tuple[str, str] = ("Vatzy", "Mina")) -> str:
     """Render banter turns as plain caption lines stripped of speaker prefixes and tags."""
     return "\n".join(strip_tags(strip_speaker_prefix(text, hosts)) for _, text in turns)
