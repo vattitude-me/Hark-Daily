@@ -6,7 +6,7 @@ import dataclasses
 import json
 from pathlib import Path
 
-from app import audio, podcast, podcast_dialogue, showcase, storypack
+from app import audio, deeper as deeper_mod, podcast, podcast_dialogue, showcase, storypack
 
 
 def test_generate_studio_stings_produces_valid_mp3s(tmp_path: Path):
@@ -73,14 +73,25 @@ def test_validate_story_dialogue_and_deeper_bullets_for_deep_dive():
         "rank": 1,
         "title": "Shopify launches instant checkout for small merchants",
         "summary": "Shopify unveiled a new instant checkout option. Fees stay flat for early merchants. Rival platforms may respond quickly.",
+        "article_text": (
+            "Shopify unveiled a new instant checkout option. "
+            "Fees stay flat for early merchants. "
+            "Rival platforms may respond quickly. "
+            "Independent boutiques accounted for nearly forty percent of holiday transactions on the network last winter. "
+            "Merchants in Ontario and Quebec can enroll without switching payment processors or rewriting storefront templates. "
+            "Analyst consensus forecasts broader checkout conversion lifts across mobile shoppers once settlement clears automatically. "
+            "Earlier pilot stores reported twenty percent fewer abandoned carts during weekend promotions in Ottawa."
+        ),
         "source": "BetaKit",
     })
+    assert brief["extra_facts"], "Expected extra_facts beyond F1..F6"
     brief["story_format"] = "deep_dive"
     raw = {
         "deeper": [
-            {"label": "Why it matters", "text": "Shopify helps small merchants close sales faster without adding extra software fees."},
-            {"label": "The catch", "text": "Early rollout fees stay flat, though competing checkout tools could undercut pricing later."},
-            {"label": "What's next", "text": "Watch merchant adoption numbers and whether rival platforms announce matching instant checkout tools."},
+            {"label": "Echo", "text": "Shopify says fees stay flat for early merchants who adopt the new instant checkout option."},
+            {"label": "Question", "text": "How close did competing platforms come to matching those checkout fees?"},
+            {"label": "By the numbers", "text": "Independent boutiques drove forty percent of holiday transactions across the network last winter."},
+            {"label": "Background", "text": "Ontario and Quebec merchants enroll without switching payment processors or rewriting storefront templates."},
         ],
         "turns": [
             {"speaker": "a", "purpose": "lead", "fact_refs": ["F1"], "text": "Shopify just launched an instant checkout option built specifically for small merchants across its platform."},
@@ -92,13 +103,67 @@ def test_validate_story_dialogue_and_deeper_bullets_for_deep_dive():
     }
     turns = podcast_dialogue.validate_story_dialogue(raw, brief, ("Vatzy", "Mina"))
     assert turns is not None and len(turns) == 5
-    deeper = podcast_dialogue.validate_deeper(raw["deeper"])
-    assert len(deeper) == 3
-    assert deeper[0]["label"] == "Why it matters"
+    spoken = podcast_dialogue.spoken_text_of(turns)
+    deeper = podcast_dialogue.validate_deeper(raw["deeper"], spoken)
+    assert len(deeper) == 2
+    assert [d["label"] for d in deeper] == ["By the numbers", "Background"]
 
-    fallback_deeper = podcast_dialogue.build_fallback_deeper(brief)
+    # Fallback returns [] when all facts were already spoken
+    spoken_only_brief = {"facts": brief["facts"][:3], "extra_facts": []}
+    assert podcast_dialogue.build_fallback_deeper(spoken_only_brief, spoken) == []
+
+    # Fallback uses only unspoken extra_facts when present
+    fallback_deeper = podcast_dialogue.build_fallback_deeper(brief, spoken)
     assert 1 <= len(fallback_deeper) <= 3
-    assert fallback_deeper[0]["label"] == "Why it matters"
+    assert all("forty percent" in b["text"].lower() or "ontario" in b["text"].lower() or "pilot" in b["text"].lower() or "settlement" in b["text"].lower() for b in fallback_deeper)
+
+
+def test_backfill_deeper_writes_only_new_bullets_and_skips_empty(cfg, store, monkeypatch):
+    day = "2026-12-26"
+    voice = "vatzy_reference+mina_reference"
+    active_cfg = dataclasses.replace(cfg, story_voice=voice, story_voices=(voice,))
+    store.insert("story_audio", {
+        "date": day, "section": "top", "rank": 1, "voice": voice,
+        "title": "Nova Scotia fort marks 250 years since 1776 siege",
+        "url": "https://example.com/nova-scotia", "source": "CBC News",
+        "script": "[Vatzy] Revolutionaries laid siege to Fort Cumberland in November 1776. [Mina] How close did they come?",
+        "duration": 42.0, "audio_path": f"stories/{day}/top-1.mp3", "deeper": None,
+    })
+    store.insert("story_audio", {
+        "date": day, "section": "tech", "rank": 1, "voice": voice,
+        "title": "Unreadable paywalled item",
+        "url": "https://example.com/paywalled", "source": "Paywall",
+        "script": "[Vatzy] A brief note on a paywalled story.",
+        "duration": 20.0, "audio_path": f"stories/{day}/tech-1.mp3", "deeper": None,
+    })
+
+    rich_article = (
+        "Nova Scotia stayed loyal to Britain during the American Revolution. "
+        "Jonathan Eddy led roughly 180 poorly armed fighters across the Chignecto Isthmus. "
+        "British warships sailed into the Bay of Fundy with reinforcements from Halifax harbor. "
+        "Loyalist refugees later tripled the colonial population across Maritime communities in the 1780s. "
+        "Historians at Parks Canada restored earthen ramparts around Fort Cumberland over several decades. "
+        "Local museums plan archival exhibits detailing trade links between Boston and Halifax merchants. "
+        "British commanders offered land grants to disbanded troops who guarded the overland route."
+    )
+
+    async def fake_fetch(urls):
+        return {"https://example.com/nova-scotia": rich_article} if "https://example.com/nova-scotia" in urls else {}
+
+    monkeypatch.setattr(deeper_mod, "_ask_writer", lambda _cfg, _stories, _client: {
+        "top-1": [
+            {"label": "Echo", "text": "Revolutionaries laid siege to Fort Cumberland during November 1776."},
+            {"label": "Background", "text": "Jonathan Eddy led roughly 180 fighters while British reinforcements sailed from Halifax harbor."},
+            {"label": "By the numbers", "text": "Loyalist refugees tripled the colonial population across Maritime communities during the 1780s."},
+        ]
+    })
+
+    stats = asyncio.run(deeper_mod.backfill_deeper(active_cfg, store, day=day, fetch_articles=fake_fetch))
+    assert stats["written"] == 1
+    assert stats["empty"] == 1
+    assert stats["no_article"] == 1
+    ns_row = next(r for r in store.tables["story_audio"] if r["section"] == "top")
+    assert [b["label"] for b in ns_row["deeper"]] == ["Background", "By the numbers"]
 
 
 def test_day_closer_kind_and_plan_pieces_with_specials():

@@ -199,46 +199,61 @@ export function mergeLocalVote(storage, date, edition, poll, optionIdx, remoteRe
   return { totals, total, optionIdx: clamped };
 }
 
-function splitCleanSentences(text) {
-  const cleaned = String(text || '')
-    .replace(/\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return [];
-  const parts = cleaned.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.split(/\s+/).length >= 5);
-  return parts;
+const DEEPER_STOP = new Set([
+  'this', 'that', 'with', 'from', 'have', 'has', 'were', 'been', 'will', 'would', 'could', 'their',
+  'there', 'which', 'about', 'after', 'before', 'into', 'over', 'than', 'then', 'they', 'them',
+  'also', 'just', 'more', 'some', 'what', 'when', 'while', 'your', 'said', 'says',
+]);
+
+function deeperContentTokens(text) {
+  const words = String(text || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  const out = new Set();
+  for (const w of words) {
+    if (w.length >= 4 && !DEEPER_STOP.has(w)) out.add(w);
+  }
+  return out;
+}
+
+function deeperOverlapRatio(text, refTokens) {
+  if (!refTokens || !refTokens.size) return 0;
+  const tokens = deeperContentTokens(text);
+  if (!tokens.size) return 0;
+  let shared = 0;
+  for (const t of tokens) {
+    if (refTokens.has(t)) shared += 1;
+  }
+  return shared / tokens.size;
 }
 
 /**
- * Resolve 3 "Go Deeper" context bullets for a story card.
- * Prefers pre-generated `story.deeper`, otherwise derives 3 grounded bullets from script/summary.
+ * Resolve up to 3 genuinely NEW "Go Deeper" context bullets for a story card.
+ * Only uses server-authored `story.deeper`, dropping questions, duplicates, and anything
+ * that echoes what the hosts already spoke in `story.script`. Returns `[]` when empty.
  */
 export function resolveDeeperPoints(story) {
-  if (!story) return [];
-  if (Array.isArray(story.deeper) && story.deeper.length) {
-    const valid = story.deeper
-      .filter((item) => item && item.label && item.text)
-      .slice(0, 3)
-      .map((item) => ({ label: String(item.label).trim(), text: String(item.text).trim() }));
-    if (valid.length) return valid;
-  }
-  const labels = ['Why it matters', 'Key context', 'The takeaway'];
-  const headlineLower = String(story.headline || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const candidates = [
-    ...splitCleanSentences(story.summary || ''),
-    ...splitCleanSentences(story.script || ''),
-  ];
-  const seen = new Set();
+  if (!story || !Array.isArray(story.deeper) || !story.deeper.length) return [];
+  const spokenPlain = String(story.script || '')
+    .replace(/\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const spokenNorm = spokenPlain.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const spokenTokens = deeperContentTokens(spokenPlain);
   const out = [];
-  for (const sent of candidates) {
-    const norm = sent.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    if (!norm || seen.has(norm) || (headlineLower && norm === headlineLower)) continue;
-    seen.add(norm);
-    out.push({ label: labels[out.length], text: sent.length > 200 ? `${sent.slice(0, 197).replace(/\s+\S*$/, '')}...` : sent });
+  const seenTokens = [];
+  for (const item of story.deeper) {
+    if (!item || !item.label || !item.text) continue;
+    const label = String(item.label).trim();
+    const text = String(item.text).trim();
+    if (!label || !text || text.split(/\s+/).length < 4 || text.endsWith('?')) continue;
+    if (spokenTokens.size > 0) {
+      const bulletNorm = text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (bulletNorm && spokenNorm.includes(bulletNorm)) continue;
+      if (deeperOverlapRatio(text, spokenTokens) > 0.55) continue;
+    }
+    if (seenTokens.some((prev) => deeperOverlapRatio(text, prev) > 0.55)) continue;
+    seenTokens.push(deeperContentTokens(text));
+    out.push({ label, text });
     if (out.length >= 3) break;
-  }
-  if (!out.length && story.source) {
-    out.push({ label: 'Source', text: `Reported by ${String(story.source).split('·')[0].trim()}. Tap Read article for full coverage.` });
   }
   return out;
 }

@@ -372,6 +372,16 @@ def cmd_pack(args) -> int:
                   f"{brief['duration']:.1f}s ({len(brief['stories'])} stories)")
             return 0
 
+        if getattr(args, "deeper_only", False):
+            from .deeper import backfill_deeper, describe
+
+            stats = asyncio.run(backfill_deeper(cfg, store, day=day, voices=[args.voice] if args.voice else None,
+                                                force=getattr(args, "force", False)))
+            print(f"✓ {describe(stats)}")
+            asyncio.run(publish_showcase(cfg, store, day=day, voice=args.voice))
+            print("✓ Republished the CDN manifests with the new bullets")
+            return 0 if stats["written"] or not stats["todo"] else 1
+
         if getattr(args, "podcast_only", False):
             return _pack_podcast_only(cfg, store, day, getattr(args, "force", False))
 
@@ -455,6 +465,8 @@ def main() -> None:
                       help="only write and voice the podcast banter for the stories already published today")
     pack.add_argument("--showcase-only", action="store_true", dest="showcase_only",
                       help="only republish the landing page's sample of the day's pack")
+    pack.add_argument("--deeper-only", action="store_true", dest="deeper_only",
+                      help="only (re)write the 'Go deeper' bullets for the day's stories, no re-voicing")
     pack.add_argument("--sample-bundle", nargs="?", const="web/sample", metavar="DIR",
                       help="write the fixed landing sample (audio + manifest) into DIR")
     pack.add_argument("--no-notes", action="store_true", dest="no_notes",

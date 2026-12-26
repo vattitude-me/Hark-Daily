@@ -139,8 +139,20 @@ test('streak, missed days, polls, deeper bullets, speed check quiz, bookmarks, a
   const v2 = mergeLocalVote(ls, '2026-12-26', 'ca', poll, 2);
   assert.deepEqual(v2.totals, [0, 0, 1]);
 
-  const pts = resolveDeeperPoints(brief.stories[0]);
-  assert.ok(pts.length >= 2);
+  assert.deepEqual(resolveDeeperPoints({
+    ...brief.stories[0],
+    script: '[Vatzy] Central bank holds rate steady. Analysts expect cautious moves ahead.',
+  }), []);
+  const filteredPts = resolveDeeperPoints({
+    script: '[Vatzy] Revolutionaries laid siege to Fort Cumberland in November 1776. [Mina] How close did they come?',
+    deeper: [
+      { label: 'Echo', text: 'Revolutionaries laid siege to Fort Cumberland in November 1776.' },
+      { label: 'Question', text: 'How close did attackers come to capturing Fort Cumberland?' },
+      { label: 'Background', text: 'British warships arrived from Halifax carrying reinforcements across the Bay of Fundy.' },
+      { label: 'By the numbers', text: 'Loyalist refugees tripled the Maritime population across coastal towns during the 1780s.' },
+    ],
+  });
+  assert.deepEqual(filteredPts.map((p) => p.label), ['Background', 'By the numbers']);
   const quiz = buildSpeedCheckQuiz(brief);
   assert.equal(quiz.length, 3);
   assert.ok(quiz.every((q) => q.options.length === 3 && q.answerIdx >= 0 && q.answerIdx < 3));
@@ -189,4 +201,6 @@ test('index.html and styles.css wire accessible engagement controls with balance
     assert.ok(balance >= 0, 'Premature closing brace in styles.css');
   }
   assert.equal(balance, 0, 'Unbalanced braces in styles.css');
+  assert.match(css, /\.clean-deeper-body\s*\{[^}]*overflow-y:\s*auto/);
+  assert.match(css, /\.clean-deeper-details\[open\]\s*\{[^}]*display:\s*flex/);
 });

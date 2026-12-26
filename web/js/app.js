@@ -2954,42 +2954,57 @@ function getActivePoll() {
   return state.briefing?.daily_poll || buildFallbackPoll(state.briefing);
 }
 
-let lastEngStoryKey = '';
+let lastEngStorySig = '';
 window.syncStoryEngagementUI = (story, ch, isIntroOrBanter) => {
   const ls = _localStore();
   const key = story?.key || story?.id || '';
+  const active = Boolean(story && !isIntroOrBanter);
   const bmBtn = $('cleanBookmarkBtn');
   if (bmBtn) {
     const saved = Boolean(key && isStorySaved(ls, key));
     bmBtn.classList.toggle('is-saved', saved);
     bmBtn.setAttribute('aria-pressed', String(saved));
     bmBtn.setAttribute('aria-label', saved ? 'Remove saved story' : 'Save story');
-    bmBtn.disabled = !story || Boolean(isIntroOrBanter);
+    bmBtn.disabled = !active;
+  }
+  const pts = active ? resolveDeeperPoints(story) : [];
+  const poll = active ? getActivePoll() : null;
+  const bStories = state.briefing?.stories || [];
+  const isFeatured = Boolean(active && (
+    story.story_format === 'pushback_debate'
+    || (poll?.story_id && poll.story_id === story.id)
+    || (poll?.story_section && poll.story_section === story.section && Number(poll.story_rank || 1) === Number(story.rank || 1))
+    || (bStories.length && story === bStories[bStories.length - 1])
+  ));
+  const showPoll = Boolean(isFeatured && poll);
+  const inlinePoll = $('cleanInlinePoll');
+  if (inlinePoll) {
+    if (showPoll) {
+      renderPollInto(inlinePoll, poll, { date: state.briefing?.date, edition: state.edition });
+    } else {
+      inlinePoll.classList.add('hidden');
+    }
   }
   const deeperWrap = $('cleanDeeperDetails');
   const deeperList = $('cleanDeeperList');
   if (deeperWrap && deeperList) {
-    deeperWrap.classList.toggle('hidden', !story || Boolean(isIntroOrBanter));
-    if (story && !isIntroOrBanter && lastEngStoryKey !== key) {
-      lastEngStoryKey = key;
-      const pts = resolveDeeperPoints(story);
-      deeperList.replaceChildren(...pts.map((pt) => h('li', {}, h('strong', {}, `${pt.label}:`), ` ${pt.text}`)));
+    const hasContent = active && (pts.length > 0 || showPoll);
+    deeperWrap.classList.toggle('hidden', !hasContent);
+    if (!hasContent) deeperWrap.open = false;
+    deeperList.classList.toggle('hidden', pts.length === 0);
+    const summaryLabel = deeperWrap.querySelector('.clean-deeper-summary span');
+    if (summaryLabel) {
+      summaryLabel.textContent = pts.length > 0 && showPoll
+        ? 'Go deeper · Poll'
+        : (pts.length > 0 ? 'Go deeper' : 'Daily listener poll');
     }
-  }
-  const inlinePoll = $('cleanInlinePoll');
-  if (inlinePoll) {
-    const poll = getActivePoll();
-    const bStories = state.briefing?.stories || [];
-    const isFeatured = Boolean(story && !isIntroOrBanter && (
-      story.story_format === 'pushback_debate'
-      || (poll?.story_id && poll.story_id === story.id)
-      || (poll?.story_section && poll.story_section === story.section && Number(poll.story_rank || 1) === Number(story.rank || 1))
-      || (bStories.length && story === bStories[bStories.length - 1])
-    ));
-    if (isFeatured && poll) {
-      renderPollInto(inlinePoll, poll, { date: state.briefing?.date, edition: state.edition });
-    } else {
-      inlinePoll.classList.add('hidden');
+    const sig = active ? `${key}|${pts.map((pt) => `${pt.label}:${pt.text}`).join('|')}` : '';
+    if (active && lastEngStorySig !== sig) {
+      lastEngStorySig = sig;
+      deeperList.replaceChildren(...pts.map((pt) => h('li', {}, h('strong', {}, `${pt.label}:`), ` ${pt.text}`)));
+    } else if (!active) {
+      lastEngStorySig = '';
+      deeperList.replaceChildren();
     }
   }
 };
@@ -4561,6 +4576,7 @@ function initPullToRefresh() {
   const checkEl = document.getElementById('cleanPullCheck');
   const textEl = document.getElementById('cleanPullText');
   const teleprompter = document.getElementById('transcriptBody');
+  const deeperBody = document.querySelector('#cleanDeeperDetails .clean-deeper-body');
 
   if (!shell || !pullEl) return;
 
@@ -4596,8 +4612,9 @@ function initPullToRefresh() {
     const storiesOpen = !document.getElementById('allStoriesSheet')?.classList.contains('hidden');
     if (menuOpen || storiesOpen) return;
 
-    // If touching inside teleprompter, only allow pull if scrolled to top
-    if (teleprompter && teleprompter.contains(e.target) && teleprompter.scrollTop > 2) {
+    // If touching inside teleprompter or open Go Deeper drawer, only allow pull if scrolled to top
+    if ((teleprompter && teleprompter.contains(e.target) && teleprompter.scrollTop > 2)
+      || (deeperBody && deeperBody.contains(e.target) && deeperBody.scrollTop > 2)) {
       return;
     }
 
@@ -4620,8 +4637,9 @@ function initPullToRefresh() {
       return;
     }
 
-    // If teleprompter has scrolled down, ignore
-    if (teleprompter && teleprompter.contains(e.target) && teleprompter.scrollTop > 2) {
+    // If teleprompter or open Go Deeper drawer has scrolled down, ignore
+    if ((teleprompter && teleprompter.contains(e.target) && teleprompter.scrollTop > 2)
+      || (deeperBody && deeperBody.contains(e.target) && deeperBody.scrollTop > 2)) {
       isTracking = false;
       return;
     }
