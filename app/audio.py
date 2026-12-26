@@ -250,3 +250,79 @@ def encode_mp3(samples: np.ndarray, sr: int = SAMPLE_RATE, bitrate: int | None =
     enc.set_channels(1)
     enc.set_quality(2)
     return bytes(enc.encode(pcm) + enc.flush())
+
+
+def _synth_note(freq_hz: float, dur_s: float, sr: int, *, amp: float = 0.25, decay: float = 5.5) -> np.ndarray:
+    """Warm Rhodes/marimba harmonic tone with smooth attack and natural exponential decay."""
+    n = max(1, int(round(dur_s * sr)))
+    t = np.arange(n, dtype=np.float32) / sr
+    wave = (
+        np.sin(2.0 * np.pi * freq_hz * t)
+        + 0.28 * np.sin(2.0 * np.pi * (2.0 * freq_hz) * t) * np.exp(-t * decay * 1.6)
+        + 0.08 * np.sin(2.0 * np.pi * (3.0 * freq_hz) * t) * np.exp(-t * decay * 2.4)
+    )
+    attack_n = min(n, max(1, int(0.012 * sr)))
+    env = np.exp(-t * decay)
+    env[:attack_n] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, attack_n, dtype=np.float32)))
+    tail_n = min(n, max(1, int(0.045 * sr)))
+    if tail_n > 1:
+        env[-tail_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, tail_n, dtype=np.float32)))
+    return (amp * wave * env).astype(np.float32)
+
+
+def _mix_at(buf: np.ndarray, note: np.ndarray, start_s: float, sr: int) -> None:
+    i0 = max(0, int(round(start_s * sr)))
+    i1 = min(buf.size, i0 + note.size)
+    if i1 > i0:
+        buf[i0:i1] += note[: i1 - i0]
+
+
+def _gentle_level(buf: np.ndarray, target_rms: float = 0.055) -> np.ndarray:
+    rms = float(np.sqrt(np.mean(buf**2))) if buf.size else 0.0
+    if rms > 1e-6:
+        buf = buf * (target_rms / rms)
+    return np.clip(buf, -0.75, 0.75).astype(np.float32)
+
+
+def generate_studio_stings(out_dir, sr: int = SAMPLE_RATE, bitrate: int = 80) -> dict[str, tuple]:
+    """Generate warm, copyright-free studio audio stings (open, section, close) as MP3s."""
+    from pathlib import Path
+
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+
+    # 1. Open sting (~1.2s): warm Cmaj9 ascending motif (C4-E4-G4-B4-D5)
+    open_buf = np.zeros(int(round(1.2 * sr)), dtype=np.float32)
+    for idx, (freq, start) in enumerate((
+        (261.63, 0.02), (329.63, 0.14), (392.00, 0.26), (493.88, 0.38), (587.33, 0.52),
+    )):
+        _mix_at(open_buf, _synth_note(freq, 0.85 - idx * 0.06, sr, amp=0.22, decay=4.2), start, sr)
+    open_buf = _gentle_level(open_buf, target_rms=0.055)
+
+    # 2. Section sting (~0.55s): crisp two-note wooden fifth (G4 -> D5)
+    sec_buf = np.zeros(int(round(0.55 * sr)), dtype=np.float32)
+    _mix_at(sec_buf, _synth_note(392.00, 0.32, sr, amp=0.22, decay=9.5), 0.02, sr)
+    _mix_at(sec_buf, _synth_note(587.33, 0.40, sr, amp=0.20, decay=7.5), 0.13, sr)
+    sec_buf = _gentle_level(sec_buf, target_rms=0.050)
+
+    # 3. Close sting (~1.6s): warm resolving chord fade-out (G4-D4-C4)
+    close_buf = np.zeros(int(round(1.6 * sr)), dtype=np.float32)
+    for freq, start, dur in (
+        (392.00, 0.04, 1.35), (293.66, 0.18, 1.25), (261.63, 0.32, 1.22), (196.00, 0.34, 1.20),
+    ):
+        _mix_at(close_buf, _synth_note(freq, dur, sr, amp=0.20, decay=2.8), start, sr)
+    fade_n = min(close_buf.size, int(round(0.25 * sr)))
+    if fade_n > 1:
+        close_buf[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+    close_buf = _gentle_level(close_buf, target_rms=0.052)
+
+    written = {}
+    for name, filename, buf in (
+        ("open", "sting-open.mp3", open_buf),
+        ("section", "sting-section.mp3", sec_buf),
+        ("close", "sting-close.mp3", close_buf),
+    ):
+        path = dest / filename
+        path.write_bytes(encode_mp3(buf, sr=sr, bitrate=bitrate))
+        written[name] = (path, round(buf.size / sr, 2))
+    return written

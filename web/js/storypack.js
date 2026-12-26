@@ -249,6 +249,58 @@ const round = (n) => Math.round(n * 100) / 100;
 export const BREATH = 0.8;
 const GAP_URL = '/audio/gap.mp3';
 
+export const STING_CLIPS = {
+  open: { id: 'sting-open', url: '/audio/sting-open.mp3', duration: 1.2 },
+  section: { id: 'sting-section', url: '/audio/sting-section.mp3', duration: 0.55 },
+  close: { id: 'sting-close', url: '/audio/sting-close.mp3', duration: 1.6 },
+};
+
+/**
+ * Slice a chosen lineup cleanly for duration mood presets ('short' ~3 min, 'medium' ~8 min, 'full').
+ * Keeps the #1 story per section first so listeners always hear the breadth of the news.
+ */
+export function applyDurationBudget(chosen, lengthPreset = 'full', order = SECTION_ORDER) {
+  if (!Array.isArray(chosen) || !chosen.length || !lengthPreset || lengthPreset === 'full') return chosen;
+  const maxStories = lengthPreset === 'short' ? 5 : lengthPreset === 'medium' ? 11 : Infinity;
+  const targetSec = lengthPreset === 'short' ? 210 : lengthPreset === 'medium' ? 480 : Infinity;
+  if (!Number.isFinite(maxStories)) return chosen;
+
+  const bySec = new Map();
+  for (const row of chosen) {
+    if (!bySec.has(row.section)) bySec.set(row.section, []);
+    bySec.get(row.section).push(row);
+  }
+  const secRank = (sec) => {
+    const base = String(sec || '').replace(/_(us|in|ca)$/, '');
+    const i = order.indexOf(base);
+    return i === -1 ? 999 : i;
+  };
+  const orderedSecs = [...bySec.keys()].sort((a, b) => secRank(a) - secRank(b));
+  const picked = [];
+  let estSec = 0;
+  let roundIdx = 0;
+  while (picked.length < maxStories) {
+    let addedAny = false;
+    for (const sec of orderedSecs) {
+      const list = bySec.get(sec);
+      if (roundIdx < list.length) {
+        const candidate = list[roundIdx];
+        const dur = Number(candidate.duration) || 35;
+        if (picked.length >= 3 && estSec + dur > targetSec + 35) continue;
+        picked.push(candidate);
+        estSec += dur;
+        addedAny = true;
+        if (picked.length >= maxStories) break;
+      }
+    }
+    if (!addedAny) break;
+    roundIdx += 1;
+  }
+  // Keep original section order & rank ordering so transitions/stings make sense.
+  const keepSet = new Set(picked);
+  return chosen.filter((row) => keepSet.has(row));
+}
+
 /**
  * The marker note a narrator's day carries once every clip and every spoken note is published
  * (app/storypack.py). A day without it is still being recorded, so its audio must not be played.
@@ -438,13 +490,21 @@ export function planPodcast(clips, sections, seed = '', edition = 'ca', preferre
       used += length(c);
     }
   }
-  return { hosts, open, regionalTease: null, teasers: [], bridges, close, banter: used };
+  const closerSpecial = byKey.get('pod_closer_special') || null;
+  const weekendRewind = byKey.get(`pod_weekend_rewind_${effectiveEdition}`) || null;
+  return { hosts, open, regionalTease: null, teasers: [], bridges, closerSpecial, weekendRewind, close, banter: used };
 }
 
 export function banterTitle(clipKey, sectionKey = null, { edition = 'ca', hour = new Date().getHours() } = {}) {
   if (!clipKey) return 'Your Briefing';
   if (clipKey.startsWith('pod_open')) {
     return `${timeGreeting(hour)} · ${editionBriefingLabel(edition, clipKey)}`;
+  }
+  if (clipKey === 'pod_closer_special') {
+    return 'Bonus Segment · Vatzy & Mina';
+  }
+  if (clipKey.startsWith('pod_weekend_rewind_')) {
+    return `Weekend Rewind · ${editionBriefingLabel(edition, clipKey)}`;
   }
   if (clipKey.startsWith('pod_tease')) {
     const sec = sectionKey || clipKey.replace(/^pod_tease_/, '');
@@ -500,6 +560,9 @@ export function buildBriefing(rows, settings, {
   targetStory = null, targetTitle = null, targetAudio = null, targetSource = null, targetDur = 20,
   targetHash = null, targetImage = null, targetScript = null,
   edition = 'ca',
+  lengthPreset = 'full',
+  stings = false,
+  dailyPoll = null,
 } = {}) {
   const isRapid = mode === 'rapid';
   const podVoice = pickPodcastHosts(podcastClips, voice) || 'vatzy_reference+mina_reference';
@@ -639,7 +702,10 @@ export function buildBriefing(rows, settings, {
     wanted = rapidWanted;
   }
 
-  const chosen = clipsFor(rows, wanted, id, order, edition);
+  let chosen = clipsFor(rows, wanted, id, order, edition);
+  if (!isRapid && lengthPreset && lengthPreset !== 'full' && !matchedRow && !targetAudio) {
+    chosen = applyDurationBudget(chosen, lengthPreset, order);
+  }
   if (!chosen.length && !matchedRow && !targetAudio) return null;
 
   const sectionOrderIndex = (sec) => {
@@ -786,7 +852,21 @@ export function buildBriefing(rows, settings, {
     cursor += duration;
   };
 
+  const saySting = (kind) => {
+    if (!stings || !isPodcast) return;
+    const sting = STING_CLIPS[kind];
+    if (!sting) return;
+    const start = round(cursor);
+    const end = round(cursor + sting.duration);
+    clips.push({
+      id: `${sting.id}-${clips.length}`, url: sting.url, duration: sting.duration,
+      section: null, rank: 0, title: '', start, end, gap: true, sting: true,
+    });
+    cursor += sting.duration;
+  };
+
   if (isPodcast) {
+    saySting('open');
     sayBanter(pod.open);
   } else {
     sayNote(greetingKey(hour));
@@ -806,6 +886,7 @@ export function buildBriefing(rows, settings, {
         // which already hooks the lead stories. Subsequent sections receive their transition bridge.
         const isFirstSec = currentSection === null;
         if (!isFirstSec) {
+          if (lengthPreset !== 'short') saySting('section');
           const intro = pod.bridges.get(row.section) || pod.bridges.get(baseSec);
           if (intro && !isMismatchedBridge(intro.text, row.section)) sayBanter(intro, row.section);
         }
@@ -848,6 +929,8 @@ export function buildBriefing(rows, settings, {
       date: storyRow.date || date,
       script: storyRow.script || targetScript || storyRow.summary || '',
       marks: storyRow.marks || null,
+      deeper: storyRow.deeper || null,
+      story_format: storyRow.story_format || null,
     });
     chapters.push({ id, key, kind: 'story', title: storyRow.title, start, end, section: storyRow.section });
     clips.push({
@@ -861,8 +944,14 @@ export function buildBriefing(rows, settings, {
 
   // The sign-off, after a breath, so the brief does not stop dead on the last story.
   if (storyPlayed) breath();
-  if (isPodcast) sayBanter(pod.close);
-  else sayNote('outro');
+  if (isPodcast) {
+    if (pod.weekendRewind && lengthPreset !== 'short') sayBanter(pod.weekendRewind, editionSectionKey('top', edition));
+    if (pod.closerSpecial && lengthPreset !== 'short') sayBanter(pod.closerSpecial, editionSectionKey('top', edition));
+    sayBanter(pod.close);
+    saySting('close');
+  } else {
+    sayNote('outro');
+  }
 
   const sections = order
     .map((key) => {
@@ -910,7 +999,84 @@ export function buildBriefing(rows, settings, {
     availableVoices,
     writer: 'cbc',
     weather: null,
+    lengthPreset: isRapid ? 'short' : (lengthPreset || 'full'),
+    daily_poll: dailyPoll || null,
     sections, chapters, stories, clips,
     notes: [],
+  };
+}
+
+/**
+ * Assemble a ~2-minute Catch-Up briefing from the #1 top story across recent missed days.
+ * `packsByDate` is an array of `{ date, rows }` ordered newest-first or oldest-first.
+ */
+export function buildCatchUpBriefing(packsByDate, edition = 'ca') {
+  const edTop = editionSectionKey('top', edition);
+  const items = (packsByDate || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const pickedRows = [];
+  const seenKeys = new Set();
+  for (const pack of items) {
+    const rows = Array.isArray(pack?.rows) ? pack.rows : [];
+    const topPool = rows.filter((r) => r.section === edTop || (edition === 'ca' && r.section === 'top'));
+    if (!topPool.length) continue;
+    const preferredVoice = pickVoice(topPool, 'vatzy_reference+mina_reference');
+    const chosenRow = topPool
+      .filter((r) => !preferredVoice || r.voice === preferredVoice)
+      .sort((a, b) => (a.rank || 0) - (b.rank || 0))[0];
+    if (!chosenRow) continue;
+    const key = storyKey(chosenRow);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    pickedRows.push({ ...chosenRow, date: pack.date || chosenRow.date });
+  }
+  if (!pickedRows.length) return null;
+
+  const clips = [];
+  const stories = [];
+  const chapters = [];
+  let cursor = 0;
+  for (let i = 0; i < pickedRows.length; i += 1) {
+    const row = pickedRows[i];
+    if (i > 0) {
+      const start = round(cursor);
+      const end = round(cursor + BREATH);
+      clips.push({ id: `gap-${clips.length}`, url: GAP_URL, duration: BREATH, section: null, rank: 0, title: '', start, end, gap: true });
+      cursor += BREATH;
+    }
+    const duration = Number(row.duration) || 35;
+    const start = round(cursor);
+    const end = round(cursor + duration);
+    const key = storyKey(row);
+    const id = `catchup-${row.date || i}-${key}`;
+    stories.push({
+      id, key, section: row.section || edTop, source: row.source || '',
+      headline: row.title,
+      summary: row.summary || stripHeadlineAndFiller(row.title, row.script || ''),
+      url: row.url || null, image: row.image || null, start, end,
+      audio_path: row.audio_path, date: row.date || '',
+      script: row.script || row.summary || '', marks: row.marks || null,
+      deeper: row.deeper || null, story_format: row.story_format || null,
+    });
+    chapters.push({ id, key, kind: 'story', title: row.title, start, end, section: row.section || edTop });
+    clips.push({ id, key, url: clipUrl(row.audio_path), duration, section: row.section || edTop, rank: i + 1, title: row.title, start, end });
+    cursor += duration;
+  }
+
+  return {
+    date: pickedRows.at(-1)?.date || '',
+    title: '2-Min Catch-Up',
+    mode: 'catchup',
+    edition: edition || 'ca',
+    lengthPreset: 'short',
+    podcastFallback: false,
+    duration: round(cursor),
+    generated_at: new Date().toISOString(),
+    voice: { id: 'vatzy_reference+mina_reference', name: 'Vatzy & Mina', requested: null, isFallback: false },
+    availableVoices: ['vatzy_reference+mina_reference'],
+    writer: 'cbc',
+    weather: null,
+    daily_poll: null,
+    sections: [{ key: edTop, logicalKey: 'top', title: 'Catch-Up', count: stories.length }],
+    chapters, stories, clips, notes: [],
   };
 }

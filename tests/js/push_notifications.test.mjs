@@ -159,6 +159,7 @@ function buildSandbox({ fetchImpl }) {
 
   writeFileSync(join(dir, 'config.mjs'), readFileSync(new URL('../../web/config.js', import.meta.url), 'utf8'));
   writeFileSync(join(dir, 'network.mjs'), readFileSync(new URL('../../web/js/network.js', import.meta.url), 'utf8'));
+  writeFileSync(join(dir, 'engagement.js'), readFileSync(new URL('../../web/js/engagement.js', import.meta.url), 'utf8'));
   writeFileSync(
     join(dir, 'api.mjs'),
     readFileSync(new URL('../../web/js/api.js', import.meta.url), 'utf8')
@@ -174,7 +175,7 @@ function buildSandbox({ fetchImpl }) {
   writeFileSync(join(dir, 'player.mjs'), 'export class Player {}; export const posKeyFor = () => ""; export const safeExternalUrl = (u) => u;');
   writeFileSync(join(dir, 'landing.mjs'), 'export class Landing {};');
   writeFileSync(join(dir, 'pages.mjs'), 'export class SourcesPage {}; export class SettingsPage {}; export class AdminPage {};');
-  writeFileSync(join(dir, 'storypack.mjs'), 'export const buildBriefing = () => ({}); export const formatGeneratedPeriod = () => ""; export const READY_KEY = "ready"; export const storyKey = () => ""; export const titlesMatch = () => false;');
+  writeFileSync(join(dir, 'storypack.mjs'), 'export const buildBriefing = () => ({}); export const buildCatchUpBriefing = () => null; export const formatGeneratedPeriod = () => ""; export const READY_KEY = "ready"; export const storyKey = () => ""; export const titlesMatch = () => false;');
   writeFileSync(join(dir, 'design.mjs'), 'export const applyPhotoMode = () => {};');
 
   const appSrc = readFileSync(new URL('../../web/js/app.js', import.meta.url), 'utf8')

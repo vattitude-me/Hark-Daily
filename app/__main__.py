@@ -296,8 +296,15 @@ def _notify_pack_outcome(cfg, store, day: str, args, rows: list[dict],
     if rows:
         edition_word = "Evening" if is_evening else "Morning"
         push_title = "🌙 Tonight's episode is ready" if is_evening else "☀️ Today's episode is ready"
-        notify_listeners(cfg, store, title=push_title,
-                         body=f"{edition_word} edition: {rows[0]['title']}, plus the latest top stories.")
+        push_body = f"{edition_word} edition: {rows[0]['title']}, plus the latest top stories."
+        try:
+            polls = store.select("daily_polls", {"date": f"eq.{day}", "edition": "eq.ca"})
+            teaser = str((polls[0] if polls else {}).get("push_teaser") or "").strip()
+            if teaser:
+                push_body = teaser
+        except Exception:
+            pass
+        notify_listeners(cfg, store, title=push_title, body=push_body)
 
 
 def cmd_pack(args) -> int:

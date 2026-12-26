@@ -11,8 +11,18 @@ from .tts.text import clean_punctuation, voice_normalize
 log = logging.getLogger(__name__)
 
 # Word caps per piece keep the whole banter to roughly 60-90 seconds: news is the priority.
-MAX_WORDS = {"open": 55, "open_ca": 55, "open_us": 55, "open_in": 55, "tease": 38, "bridge": 20, "close": 42}
-MAX_TURNS = {"open": 6, "open_ca": 6, "open_us": 6, "open_in": 6, "tease": 3, "bridge": 2, "close": 4}
+MAX_WORDS = {
+    "open": 55, "open_ca": 55, "open_us": 55, "open_in": 55,
+    "tease": 38, "bridge": 20, "close": 42,
+    "closer_special": 100,
+    "weekend_rewind_ca": 145, "weekend_rewind_us": 145, "weekend_rewind_in": 145,
+}
+MAX_TURNS = {
+    "open": 6, "open_ca": 6, "open_us": 6, "open_in": 6,
+    "tease": 3, "bridge": 2, "close": 4,
+    "closer_special": 5,
+    "weekend_rewind_ca": 6, "weekend_rewind_us": 6, "weekend_rewind_in": 6,
+}
 
 TONE = {
     "top": "serious but warm",

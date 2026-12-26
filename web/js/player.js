@@ -716,6 +716,7 @@ export class Player extends EventTarget {
     store.set(posKey, 0);
     this.el.state.textContent = 'Finished';
     this.el.title.textContent = "That's today's episode. Have a great day!";
+    this.dispatchEvent(new CustomEvent('finished', { detail: { briefing: this.briefing } }));
   }
 
   load(briefing) {
@@ -757,7 +758,7 @@ export class Player extends EventTarget {
     if (typeof document !== 'undefined') {
       const transText = document.getElementById('transcriptText');
       if (transText) {
-        delete transText.dataset.storyId;
+        if (transText.dataset) delete transText.dataset.storyId;
         transText._renderKey = null;
       }
     }
@@ -953,6 +954,10 @@ export class Player extends EventTarget {
     const story = this.currentStory();
     const b = this.briefing;
     if (story && b?.stories?.length) {
+      const ch = this.currentChapter();
+      if (ch && ch.kind === 'story' && this.position - ch.start < 8) {
+        if (typeof window !== 'undefined') window.onManualSkipStory?.(story);
+      }
       const idx = b.stories.indexOf(story);
       if (idx >= 0 && idx < b.stories.length - 1) {
         const nextStory = b.stories[idx + 1];
@@ -1739,6 +1744,10 @@ export class Player extends EventTarget {
           catText = 'PREVIEW';
         } else if (ch?.id?.startsWith('pod_close') || ch?.id === 'outro') {
           catText = 'SIGN-OFF';
+        } else if (ch?.id === 'pod_closer_special') {
+          catText = 'BONUS';
+        } else if (ch?.id?.startsWith('pod_weekend_rewind')) {
+          catText = 'REWIND';
         } else {
           const secKey = ch?.section || story?.section || section;
           catText = (secKey || 'UP NEXT').replace(/_(us|in|ca)$/, '');
@@ -1747,6 +1756,33 @@ export class Player extends EventTarget {
         catText = ch?.section || section || story?.section || b.stories?.[0]?.section || 'TOP STORIES';
       }
       cleanCat.textContent = catText.toUpperCase();
+    }
+    const cleanFmtBadge = document.getElementById('cleanFormatBadge');
+    if (cleanFmtBadge) {
+      let badgeLabel = '';
+      let badgeCls = '';
+      if (isIntroOrBanter && ch?.id?.startsWith('pod_weekend_rewind')) {
+        badgeLabel = 'WEEKEND REWIND';
+        badgeCls = 'is-rewind';
+      } else if (!isIntroOrBanter && story?.story_format === 'deep_dive') {
+        badgeLabel = 'DEEP DIVE';
+      } else if (!isIntroOrBanter && story?.story_format === 'pushback_debate') {
+        badgeLabel = 'DEBATE';
+        badgeCls = 'is-debate';
+      }
+      cleanFmtBadge.textContent = badgeLabel;
+      cleanFmtBadge.classList.toggle('hidden', !badgeLabel);
+      cleanFmtBadge.classList.toggle('is-debate', badgeCls === 'is-debate');
+      cleanFmtBadge.classList.toggle('is-rewind', badgeCls === 'is-rewind');
+    }
+    const deeperDetails = document.getElementById('cleanDeeperDetails');
+    const storyTrackId = story?.key || story?.id || ch?.id || '';
+    if (deeperDetails && deeperDetails.dataset.storyKey !== storyTrackId) {
+      deeperDetails.dataset.storyKey = storyTrackId;
+      deeperDetails.open = false;
+    }
+    if (typeof window !== 'undefined' && typeof window.syncStoryEngagementUI === 'function') {
+      window.syncStoryEngagementUI(story || b.stories?.[0] || null, ch, isIntroOrBanter);
     }
     const cleanSrc = document.getElementById('cleanSourceTitle');
     if (cleanSrc) {

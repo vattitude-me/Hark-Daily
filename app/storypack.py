@@ -482,18 +482,25 @@ async def build(
 
     log.info("Published %d clips (%.1fs of audio)", len(rows), total_seconds(rows))
 
+    podcast_meta: dict = {}
     if cfg.podcast_enabled and finished:
         from . import podcast
         try:
-            clips = await podcast.build_podcast(cfg, store, scripts, day=day, base=base, force=force)
+            clips = await podcast.build_podcast(cfg, store, scripts, day=day, base=base, force=force, meta_out=podcast_meta)
             log.info("Published %d podcast pieces", len(clips))
         except Exception as exc:  # noqa: BLE001
             log.warning("Podcast not (fully) published: %s: %s", exc.__class__.__name__, exc)
         tick("podcast")
 
+    rows_meta = {
+        (r["section"], int(r["rank"]), r["voice"]): {
+            k: r[k] for k in ("deeper", "story_format") if r.get(k)
+        }
+        for r in rows if r.get("deeper") or r.get("story_format")
+    }
     try:
         for name in finished:
-            await publish_showcase(cfg, store, day=day, voice=name)
+            await publish_showcase(cfg, store, day=day, voice=name, engagement_meta=podcast_meta, rows_meta=rows_meta)
         tick("landing sample")
     except Exception as exc:  # noqa: BLE001
         log.warning("Could not publish the landing sample: %s", exc)
@@ -520,15 +527,47 @@ def story_audio_path(day: str, section: str, rank: int | str, voice: str, audio:
     return f"stories/{day}/{section}-{rank}-{voice_slug(voice)}-{content_hash}.mp3"
 
 
-def upsert_story_audio(store, row: dict) -> None:
-    """Upsert a ``story_audio`` row, gracefully omitting ``marks`` if the DB lacks that column."""
+_OPTIONAL_STORY_COLS = ("marks", "deeper", "story_format")
+
+
+def fetch_recent_headlines(store, day: str, lookback_days: int = 2, limit: int = 25) -> list[dict]:
+    """Fetch recent prior-day headlines for multi-day story continuity cues."""
     try:
-        store.insert("story_audio", row, on_conflict="date,section,rank,voice")
-    except Exception as exc:
-        if "marks" in str(exc).lower() and "marks" in row:
-            store.insert("story_audio", {k: v for k, v in row.items() if k != "marks"},
-                         on_conflict="date,section,rank,voice")
-        else:
+        from datetime import date as _date, timedelta
+
+        cutoff = (_date.fromisoformat(str(day)) - timedelta(days=lookback_days)).isoformat()
+        rows = store.select("story_audio", {"date": f"lt.{day}"})
+        seen: set[str] = set()
+        out: list[dict] = []
+        for r in sorted(rows, key=lambda x: (str(x.get("date") or ""), -int(x.get("rank") or 99)), reverse=True):
+            d = str(r.get("date") or "")
+            if d < cutoff:
+                continue
+            title = str(r.get("title") or "").strip()
+            if not title or title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            out.append({"date": d, "section": r.get("section"), "title": title})
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def upsert_story_audio(store, row: dict) -> None:
+    """Upsert a ``story_audio`` row, gracefully omitting optional columns missing from the DB."""
+    current = dict(row)
+    for _ in range(len(_OPTIONAL_STORY_COLS) + 1):
+        try:
+            store.insert("story_audio", current, on_conflict="date,section,rank,voice")
+            return
+        except Exception as exc:
+            msg = str(exc).lower()
+            drop = next((col for col in _OPTIONAL_STORY_COLS if col in msg and col in current), None)
+            if drop:
+                current = {k: v for k, v in current.items() if k != drop}
+                continue
             raise
 
 
@@ -542,13 +581,17 @@ def upsert_story_audio_batch(store, rows: list[dict], chunk_size: int = 50) -> N
         # PostgREST requires every row in a bulk JSON array insert to share the same keys.
         all_keys = list(dict.fromkeys(k for r in raw_chunk for k in r.keys()))
         chunk = [{k: r.get(k) for k in all_keys} for r in raw_chunk]
-        try:
-            store.insert("story_audio", chunk, on_conflict="date,section,rank,voice")
-        except Exception as exc:
-            if "marks" in str(exc).lower() and "marks" in all_keys:
-                stripped = [{k: v for k, v in r.items() if k != "marks"} for r in chunk]
-                store.insert("story_audio", stripped, on_conflict="date,section,rank,voice")
-            else:
+        for _ in range(len(_OPTIONAL_STORY_COLS) + 1):
+            try:
+                store.insert("story_audio", chunk, on_conflict="date,section,rank,voice")
+                break
+            except Exception as exc:
+                msg = str(exc).lower()
+                drop = next((col for col in _OPTIONAL_STORY_COLS if col in msg and col in all_keys), None)
+                if drop:
+                    all_keys = [k for k in all_keys if k != drop]
+                    chunk = [{k: r.get(k) for k in all_keys} for r in chunk]
+                    continue
                 raise
 
 
@@ -584,6 +627,7 @@ async def voice_scripts(
     prev_dialogue_by_sec: dict[str, Any] = {}
     prefetched_dialogues: dict[tuple[str, int], Any] = {}
     section_tasks: dict[str, asyncio.Task] = {}
+    recent_headlines = fetch_recent_headlines(store, day) if is_duo else []
 
     if duo_voices and getattr(cfg, "podcast_batch_dialogues", False):
         from . import podcast
@@ -616,6 +660,8 @@ async def voice_scripts(
                     duo_names,
                     force=force,
                     initial_previous_story=init_prev,
+                    day=day,
+                    recent_headlines=recent_headlines,
                 )
                 return {(st["section"], st["rank"]): dlg for st, dlg in zip(sec_stories, dlgs)}
 
@@ -677,6 +723,7 @@ async def voice_scripts(
                         dialogue = await asyncio.to_thread(
                             podcast.generate_story_dialogue, cfg, story, duo_names, force=force,
                             previous_story=prev_story, previous_format=prev_fmt, previous_dialogue=prev_diag,
+                            day=day, recent_headlines=recent_headlines,
                         )
                     prev_dialogue_by_sec[sec_key] = dialogue
                     prev_format_by_sec[sec_key] = dialogue.story_format
@@ -685,10 +732,14 @@ async def voice_scripts(
                     )
                     spoken_script = podcast.format_dialogue_transcript(dialogue.turns, duo_names)
                     marks_payload = [{"start": round(m[0], 3), "end": round(m[1], 3)} for m in marks]
+                    deeper_payload = dialogue.deeper or None
+                    story_format_val = dialogue.story_format or None
                 else:
                     audio, duration = await synthesise(client, base, story["script"], voice)
                     spoken_script = story["script"]
                     marks_payload = None
+                    deeper_payload = None
+                    story_format_val = None
 
                 path = story_audio_path(day, story["section"], story["rank"], voice, audio)
                 row: dict[str, Any] = {
@@ -697,6 +748,8 @@ async def voice_scripts(
                     "source": (story["source"] or "")[:200], "image": image,
                     "script": spoken_script, "duration": round(duration, 3), "audio_path": path,
                     **({"marks": marks_payload} if marks_payload else {}),
+                    **({"deeper": deeper_payload} if deeper_payload else {}),
+                    **({"story_format": story_format_val} if story_format_val else {}),
                 }
                 publishing.append(asyncio.ensure_future(asyncio.to_thread(_publish_audio_file, store, path, audio)))
                 rows.append(row)
