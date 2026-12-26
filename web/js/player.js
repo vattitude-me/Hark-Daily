@@ -720,11 +720,15 @@ export class Player extends EventTarget {
 
   load(briefing) {
     if (!briefing) return;
+    const prevVoice = this.briefing?.voice?.id || '';
+    const nextVoice = briefing.voice?.id || '';
+    const sameVoice = !prevVoice || !nextVoice || prevVoice === nextVoice;
     const isSameBriefing = Boolean(
       this.briefing &&
       this.briefing.date === briefing.date &&
       this.briefing.mode === briefing.mode &&
-      this.briefing.edition === briefing.edition
+      this.briefing.edition === briefing.edition &&
+      sameVoice
     );
     const curPos = this.position;
 

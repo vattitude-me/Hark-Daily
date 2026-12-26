@@ -1514,6 +1514,153 @@ test('banterTitle, noteTitle, and formatGeneratedPeriod format phone-time greeti
   });
 });
 
+test('buildBriefing and planPodcast prefer vatzy_reference+mina_reference over earlier matthew_reference+kelly_reference rows', () => {
+  const day = '2026-12-26';
+  const legacy = 'matthew_reference+kelly_reference';
+  const active = 'vatzy_reference+mina_reference';
+  const makeStory = (section, rank, voice) => ({
+    date: day,
+    section,
+    rank,
+    voice,
+    title: `${section}-${rank}-${voice}`,
+    url: `https://example.com/${section}-${rank}`,
+    source: 'Test',
+    script: '[Vatzy] Lead. [Mina] Follow.',
+    duration: 20,
+    audio_path: `stories/${day}/${section}-${rank}-${voice.replace('+', '__')}-abcd1234.mp3`,
+  });
+  const makePod = (hosts, clip_key, duration = 5) => ({
+    date: day,
+    hosts,
+    clip_key,
+    text: `${hosts} ${clip_key}`,
+    duration,
+    audio_path: `podcast/${day}/${clip_key}-${hosts.replace('+', '__')}.mp3`,
+  });
+
+  // Intentionally place legacy Matthew & Kelly rows FIRST in both arrays
+  const mixedRows = [
+    makeStory('top', 1, legacy),
+    makeStory('ai', 1, legacy),
+    makeStory('top', 1, active),
+    makeStory('ai', 1, active),
+  ];
+  const mixedPod = [
+    makePod(legacy, 'podcast_ready', 0),
+    makePod(legacy, 'pod_open_ca_1', 10),
+    makePod(legacy, 'pod_bridge_ai', 5),
+    makePod(legacy, 'pod_close_1', 8),
+    makePod(active, 'podcast_ready', 0),
+    makePod(active, 'pod_open_ca_1', 10),
+    makePod(active, 'pod_bridge_ai', 5),
+    makePod(active, 'pod_close_1', 8),
+  ];
+
+  // 1. Podcast mode with active voice selected
+  const podBrief = buildBriefing(mixedRows, { stories: { top: 1, ai: 1 } }, {
+    date: day,
+    voice: active,
+    mode: 'podcast',
+    podcastClips: mixedPod,
+    edition: 'ca',
+  });
+  assert.equal(podBrief.mode, 'podcast');
+  assert.equal(podBrief.voice.id, active);
+  const played = podBrief.clips.filter((c) => !c.gap);
+  assert.ok(played.length >= 4);
+  assert.ok(played.every((c) => c.url.includes('vatzy_reference__mina_reference')), `Expected only Vatzy & Mina clips, got: ${played.map((c) => c.url).join(', ')}`);
+
+  // 2. Legacy profile voice upgrades to Vatzy & Mina in podcast, full, and rapid modes when available
+  for (const mode of ['podcast', 'full', 'rapid']) {
+    const upgraded = buildBriefing(mixedRows, { stories: { top: 1, ai: 1 } }, {
+      date: day,
+      voice: legacy,
+      mode,
+      podcastClips: mixedPod,
+      edition: 'ca',
+    });
+    assert.equal(upgraded.voice.id, active, `${mode} mode must upgrade legacy voice when Vatzy & Mina exist`);
+    const upgradedClips = upgraded.clips.filter((c) => !c.gap);
+    assert.ok(upgradedClips.every((c) => c.url.includes('vatzy_reference__mina_reference')), `${mode} mode clips must all belong to Vatzy & Mina`);
+  }
+
+  // 3. Archive day with ONLY legacy Matthew & Kelly still falls back cleanly
+  const legacyOnlyRows = mixedRows.filter((r) => r.voice === legacy);
+  const legacyOnlyPod = mixedPod.filter((c) => c.hosts === legacy);
+  const archived = buildBriefing(legacyOnlyRows, { stories: { top: 1, ai: 1 } }, {
+    date: '2026-12-20',
+    voice: active,
+    mode: 'podcast',
+    podcastClips: legacyOnlyPod,
+    edition: 'ca',
+  });
+  assert.equal(archived.mode, 'podcast');
+  assert.equal(archived.voice.id, legacy);
+  assert.ok(archived.clips.filter((c) => !c.gap).every((c) => c.url.includes('matthew_reference__kelly_reference')));
+
+  // 4. Player.load() treats a voice change on the same date/mode/edition as a fresh briefing
+  const makeAudio = () => ({
+    src: '',
+    dataset: {},
+    preload: 'auto',
+    volume: 1,
+    muted: false,
+    paused: true,
+    pause() { this.paused = true; },
+    removeAttribute() { this.src = ''; },
+    addEventListener() {},
+  });
+  const player = new Player({ audio: makeAudio(), preloader: makeAudio() });
+  let cacheClears = 0;
+  const loadedIndices = [];
+  player._clearBlobCache = () => { cacheClears += 1; };
+  player.buildSegments = () => {};
+  player.renderSpeedPills = () => {};
+  player.syncSpeedPills = () => {};
+  player.tick = () => {};
+  player.updateMediaSession = () => {};
+  player.loadClip = (idx) => { loadedIndices.push(idx); player.index = idx; };
+
+  const legacyBrief = {
+    date: day,
+    mode: 'podcast',
+    edition: 'ca',
+    duration: 40,
+    voice: { id: legacy, name: 'Matthew & Kelly' },
+    chapters: [{ id: 'top-1', kind: 'story', start: 0, end: 20 }],
+    clips: [{ id: 'top-1', url: 'https://cdn/legacy.mp3', start: 0, end: 20, duration: 20 }],
+    stories: [{ id: 'top-1', start: 0, end: 20 }],
+  };
+  const vatzyBrief = {
+    date: day,
+    mode: 'podcast',
+    edition: 'ca',
+    duration: 40,
+    voice: { id: active, name: 'Vatzy & Mina' },
+    chapters: [{ id: 'top-1', kind: 'story', start: 0, end: 20 }],
+    clips: [{ id: 'top-1', url: 'https://cdn/vatzy.mp3', start: 0, end: 20, duration: 20 }],
+    stories: [{ id: 'top-1', start: 0, end: 20 }],
+  };
+
+  player.load(legacyBrief);
+  player.index = 2;
+  cacheClears = 0;
+  loadedIndices.length = 0;
+
+  player.load(vatzyBrief);
+  assert.equal(cacheClears, 1, 'Switching voices on the same day must clear stale cached audio');
+  assert.equal(player.index, 0, 'Switching voices must reset playback index to 0');
+  assert.deepEqual(loadedIndices, [0]);
+  assert.equal(player.clips[0].url, 'https://cdn/vatzy.mp3');
+
+  // Re-loading the exact same voice keeps the same-briefing path
+  cacheClears = 0;
+  player.load(vatzyBrief);
+  assert.equal(cacheClears, 0, 'Reloading the same voice should not tear down cache');
+});
+
+
 
 
 

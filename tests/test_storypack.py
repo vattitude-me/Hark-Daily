@@ -660,5 +660,42 @@ def test_publish_showcase_writes_compact_per_edition_manifests_and_dates(cfg, st
     assert day in dates_data["by_edition"]["in"]
 
 
+def test_publish_showcase_filters_out_retired_hosts_when_active_voice_present(cfg, store):
+    import json
+    from app import showcase
+
+    day = "2026-12-26"
+    active_cfg = dataclasses.replace(
+        cfg,
+        story_voice="vatzy_reference+mina_reference",
+        story_voices=("vatzy_reference+mina_reference",),
+        podcast_hosts=("vatzy_reference", "mina_reference"),
+    )
+    for host in ("matthew_reference+kelly_reference", "vatzy_reference+mina_reference"):
+        slug = host.replace("+", "__")
+        for sec in ("top", "top_us", "top_in", "ai", "science"):
+            store.insert("story_audio", {
+                "date": day, "section": sec, "rank": 1, "voice": host,
+                "title": f"{host} {sec}", "url": f"https://example.com/{sec}",
+                "source": "Src", "script": "Script", "duration": 20.0,
+                "audio_path": f"stories/{day}/{sec}-1-{slug}.mp3",
+            })
+        for key in ("podcast_ready", "pod_open_1", "pod_open_ca_1", "pod_open_us_1", "pod_open_in_1",
+                    "pod_bridge_top", "pod_bridge_top_us", "pod_bridge_top_in", "pod_bridge_ai", "pod_close_1"):
+            store.insert("podcast_clips", {
+                "date": day, "hosts": host, "clip_key": key,
+                "text": f"{host} {key}", "duration": 5.0,
+                "audio_path": f"podcast/{day}/{key}-{slug}.mp3", "writer": "test",
+            })
+
+    asyncio.run(showcase.publish_showcase(active_cfg, store, day=day, voice="vatzy_reference+mina_reference"))
+
+    for key in ("showcase/pack.json", "showcase/pack-ca.json", "showcase/pack-us.json", "showcase/pack-in.json"):
+        data = json.loads(store.objects[key])
+        assert {r["voice"] for r in data["story_audio"]} == {"vatzy_reference+mina_reference"}, key
+        assert {c["hosts"] for c in data["podcast_clips"]} == {"vatzy_reference+mina_reference"}, key
+
+
+
 
 

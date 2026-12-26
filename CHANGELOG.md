@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.28] - 2026-12-26
+
+### Fixed
+- **Active host selection when multiple duo runs coexist (`web/js/storypack.js`, `web/js/app.js`, `web/js/player.js`)**: Fixed `buildBriefing()` and `planPodcast()` picking the first/alphabetically earliest `podcast_ready` host pair (`matthew_reference+kelly_reference`) instead of `vatzy_reference+mina_reference`, upgraded legacy `matthew_reference+kelly_reference` profiles when Vatzy & Mina audio is present, kept archive fallback intact when only legacy audio exists, and included `voice.id` in `Player.load()`'s same-briefing check so cached morning audio resets cleanly on voice switch.
+- **Showcase CDN manifest filtering (`app/showcase.py`)**: Filtered `showcase/pack*.json` manifests to the active configured `story_voices` / `podcast_hosts` when present so retired host rows do not bloat or shadow the current day's pack.
+
+---
+
 ## [1.0.27] - 2026-12-26
 
 ### Added
