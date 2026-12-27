@@ -67,6 +67,9 @@ test('Static HTML/JS/CSS field-mapping audit covers all referenced DOM IDs and n
   ]) {
     assert.ok(css.includes(selector), `Missing required CSS selector: ${selector}`);
   }
+  assert.match(css, /\.ambient-story-backdrop\.has-image\s*\{[^}]*filter:\s*blur\(/, 'Ambient backdrop must apply blurred color bleed');
+  assert.match(css, /\.clean-player-card-front \.clean-cover-img\s*\{[^}]*object-fit:\s*contain/, 'Hero image must render uncropped with object-fit: contain');
+  assert.match(css, /\.clean-player-card-front \.clean-cover-wrap\s*\{[^}]*max-height:\s*46dvh/, 'Hero image container must stay constrained to top half');
 });
 
 test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, Mina highlight, progress bar, and specials accurately', async () => {
