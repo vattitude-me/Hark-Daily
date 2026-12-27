@@ -30,6 +30,31 @@ export const posKeyFor = (b) => {
   return b?.mode && b.mode !== 'full' ? `pos-${b?.date}-${b?.mode}-${ed}` : `pos-${b?.date}-${ed}`;
 };
 
+const SECTION_DISPLAY_FALLBACK = {
+  top: 'Top stories',
+  markets: 'Markets',
+  ai: 'AI',
+  tech: 'Tech',
+  politics: 'Politics',
+  entertainment: 'Entertainment',
+  science: 'Science',
+  sports: 'Sports',
+};
+
+/** Decouple backend regional section IDs (e.g. top_us, markets_in) from user-facing display names. */
+export function sectionDisplayName(secKey, briefingSections = null) {
+  if (!secKey) return '';
+  const raw = String(secKey).trim();
+  const base = raw.replace(/_(us|in|ca)$/i, '');
+  if (Array.isArray(briefingSections)) {
+    const hit = briefingSections.find((s) => s.key === raw || s.logicalKey === raw || s.key === base || s.logicalKey === base);
+    if (hit?.title) return hit.title;
+  }
+  const fromMap = SECTION_DISPLAY_FALLBACK[base.toLowerCase()];
+  if (fromMap) return fromMap;
+  return base.replace(/_/g, ' ');
+}
+
 /** High-quality default SVG artwork per category when article images are missing or blocked. */
 export function getDefaultCover(section = '') {
   const s = String(section || '').toLowerCase();
@@ -373,6 +398,11 @@ export class Player extends EventTarget {
             ambientBackdrop.dataset.bg = fallback;
             ambientBackdrop.style.backgroundImage = `url("${fallback}")`;
             ambientBackdrop.classList.add('has-image');
+          }
+          const heroStage = document.getElementById('editorialHeroStage');
+          if (heroStage && heroStage.dataset.bg !== fallback) {
+            heroStage.dataset.bg = fallback;
+            heroStage.style.backgroundImage = `url("${fallback}")`;
           }
           if (this.briefing) this.updateMediaSession();
         } else {
@@ -1434,7 +1464,7 @@ export class Player extends EventTarget {
   sectionTitle(chapter) {
     const story = this.storyFor(chapter);
     const secKey = chapter?.section || story?.section;
-    return this.briefing?.sections?.find((s) => s.key === secKey)?.title || '';
+    return sectionDisplayName(secKey, this.briefing?.sections);
   }
 
   currentChapter(t = this.position) {
@@ -2139,7 +2169,7 @@ export class Player extends EventTarget {
     const readerBadge = document.getElementById('readerSectionBadge');
     if (readerBadge) {
       const secKey = story?.section || 'top';
-      readerBadge.textContent = (section || story?.section || 'TOP STORIES').toUpperCase();
+      readerBadge.textContent = (section || sectionDisplayName(story?.section, b.sections) || 'TOP STORIES').toUpperCase();
       readerBadge.className = `badge badge-cat cat-${secKey}`;
     }
     const readerSource = document.getElementById('readerSource');
@@ -2398,6 +2428,11 @@ export class Player extends EventTarget {
         ambientBackdrop.classList.add('has-image');
       }
     }
+    const heroStage = document.getElementById('editorialHeroStage');
+    if (heroStage && heroStage.dataset.bg !== effectiveImg) {
+      heroStage.dataset.bg = effectiveImg;
+      heroStage.style.backgroundImage = `url("${effectiveImg}")`;
+    }
 
     const cleanNowVoicing = document.getElementById('playerCoverBadgeText');
     if (cleanNowVoicing) {
@@ -2455,11 +2490,11 @@ export class Player extends EventTarget {
         } else if (ch?.id?.startsWith('pod_weekend_rewind')) {
           catText = 'REWIND';
         } else {
-          const secKey = ch?.section || story?.section || section;
-          catText = (secKey || 'UP NEXT').replace(/_(us|in|ca)$/, '');
+          const secKey = ch?.section || story?.section;
+          catText = sectionDisplayName(secKey, b.sections) || section || 'UP NEXT';
         }
       } else {
-        catText = ch?.section || section || story?.section || b.stories?.[0]?.section || 'TOP STORIES';
+        catText = section || sectionDisplayName(ch?.section || story?.section || b.stories?.[0]?.section, b.sections) || 'TOP STORIES';
       }
       cleanCat.textContent = catText.toUpperCase();
     }
@@ -2543,7 +2578,7 @@ export class Player extends EventTarget {
         }
         const rearCat = document.getElementById('rearCatBadge');
         if (rearCat) {
-          rearCat.textContent = (nextStory.section || 'TOP STORIES').toUpperCase();
+          rearCat.textContent = (sectionDisplayName(nextStory.section, b.sections) || 'TOP STORIES').toUpperCase();
         }
         const rearSrc = document.getElementById('rearSourceTitle');
         if (rearSrc) {

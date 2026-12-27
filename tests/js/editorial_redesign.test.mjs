@@ -13,7 +13,7 @@ test('Static HTML/JS/CSS field-mapping audit covers all referenced DOM IDs and n
 
   // Verify every active redesign, player, and Jump to a section DOM ID exists in web/index.html
   const requiredIds = [
-    'appCanvas', 'ambientStoryBackdrop', 'cleanShell', 'cleanTopbar',
+    'appCanvas', 'ambientStoryBackdrop', 'editorialHeroStage', 'cleanShell', 'cleanTopbar',
     'openMenuBtn', 'openAllStoriesBtn', 'openAllStoriesLabel',
     'cleanDesktopEditionPill', 'cleanDesktopEditionName', 'cleanDesktopEditionDate',
     'desktopAccountBtn',
@@ -68,8 +68,8 @@ test('Static HTML/JS/CSS field-mapping audit covers all referenced DOM IDs and n
     assert.ok(css.includes(selector), `Missing required CSS selector: ${selector}`);
   }
   assert.match(css, /\.ambient-story-backdrop\.has-image\s*\{[^}]*filter:\s*blur\(/, 'Ambient backdrop must apply blurred color bleed');
-  assert.match(css, /\.clean-player-card-front \.clean-cover-img\s*\{[^}]*object-fit:\s*contain/, 'Hero image must render uncropped with object-fit: contain');
-  assert.match(css, /\.clean-player-card-front \.clean-cover-wrap\s*\{[^}]*max-height:\s*46dvh/, 'Hero image container must stay constrained to top half');
+  assert.match(css, /\.editorial-hero-stage\s*\{[^}]*height:\s*57dvh/, 'Hero stage must span top region down to metadata row');
+  assert.match(css, /\.editorial-hero-stage\s*\{[^}]*mask-image:/, 'Hero stage must dissolve smoothly into blurred lower backdrop');
 });
 
 test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, Mina highlight, progress bar, and specials accurately', async () => {
@@ -79,7 +79,7 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
   writeFileSync(join(dir, 'api.mjs'), readFileSync(resolve('web/js/api.js'), 'utf8').replace("'../config.js'", "'./config.mjs'"));
   writeFileSync(join(dir, 'storypack.mjs'), readFileSync(resolve('web/js/storypack.js'), 'utf8').replace("'./api.js'", "'./api.mjs'").replace("'../config.js'", "'./config.mjs'"));
   writeFileSync(join(dir, 'player.mjs'), readFileSync(resolve('web/js/player.js'), 'utf8').replace("'./api.js'", "'./api.mjs'").replace("'./storypack.js'", "'./storypack.mjs'"));
-  const { Player } = await import(join(dir, 'player.mjs'));
+  const { Player, sectionDisplayName } = await import(join(dir, 'player.mjs'));
 
   class MockClassList {
     constructor() { this.set = new Set(); }
@@ -129,7 +129,7 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
   for (const id of [
     'cleanWaveBars', 'allStoriesProgressFill', 'cleanCurTime', 'cleanDurTime',
     'transcript', 'transcriptText', 'transcriptBody', 'playerCoverImg',
-    'playerCoverFallback', 'ambientStoryBackdrop', 'playerCoverBadgeText',
+    'playerCoverFallback', 'ambientStoryBackdrop', 'editorialHeroStage', 'playerCoverBadgeText',
     'cleanLiveSpeaker', 'cleanLiveVoiceBars', 'cleanLiveCaption', 'cleanDeeperSource',
     'cleanCatBadge', 'cleanFormatBadge', 'cleanDeeperDetails', 'cleanSourceTitle',
     'cleanStoryCounter', 'cleanDeckWrap', 'cleanStoryHeadline', 'cleanGeneratedPeriod',
@@ -171,7 +171,7 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
     const stories = [
       {
         id: 'top-1',
-        section: 'top',
+        section: 'top_us',
         headline: 'India boosts domestic chilli cultivation',
         source: 'DD News · Morning',
         url: 'https://ddnews.gov.in/story-1',
@@ -187,7 +187,7 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
       },
       {
         id: 'markets-1',
-        section: 'markets',
+        section: 'markets_in',
         headline: 'Markets rally on easing inflation outlook',
         source: 'Reuters',
         url: 'https://reuters.com/story-2',
@@ -199,20 +199,20 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
       },
     ];
     const chapters = [
-      { id: 'top-1', kind: 'story', section: 'top', title: stories[0].headline, start: 0, end: 44 },
-      { id: 'markets-1', kind: 'story', section: 'markets', title: stories[1].headline, start: 44, end: 80 },
+      { id: 'top-1', kind: 'story', section: 'top_us', title: stories[0].headline, start: 0, end: 44 },
+      { id: 'markets-1', kind: 'story', section: 'markets_in', title: stories[1].headline, start: 44, end: 80 },
       { id: 'pod_weekend_rewind_ca', kind: 'note', section: null, title: 'Weekend Rewind', text: '[Vatzy] Quick look back at the week.', audio_path: 'p/rewind.mp3', start: 80, end: 100 },
     ];
     player.briefing = {
       date: '2026-12-27',
-      edition: 'in',
+      edition: 'us',
       mode: 'podcast',
       title: 'Hark Daily',
       duration: 100,
       stories,
       sections: [
-        { key: 'top', logicalKey: 'top', title: 'Top stories' },
-        { key: 'markets', logicalKey: 'markets', title: 'Markets' },
+        { key: 'top_us', logicalKey: 'top', title: 'Top stories' },
+        { key: 'markets_in', logicalKey: 'markets', title: 'Markets' },
       ],
       chapters,
     };
@@ -228,7 +228,12 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
     player.tick();
 
     assert.equal(getEl('cleanStoryHeadline').textContent, stories[0].headline);
-    assert.equal(getEl('cleanCatBadge').textContent, 'TOP');
+    assert.equal(getEl('cleanCatBadge').textContent, 'TOP STORIES');
+    assert.ok(!getEl('cleanCatBadge').textContent.includes('_'), 'Category badge must never expose raw underscores');
+    assert.equal(getEl('rearCatBadge').textContent, 'MARKETS');
+    assert.ok(!getEl('rearCatBadge').textContent.includes('_'), 'Rear category badge must never expose raw underscores');
+    assert.equal(sectionDisplayName('politics_us'), 'Politics');
+    assert.equal(sectionDisplayName('sports_in'), 'Sports');
     assert.equal(getEl('cleanSourceTitle').textContent, 'DD News');
     assert.equal(getEl('cleanSourceLink').href, 'https://ddnews.gov.in/story-1');
     assert.equal(getEl('cleanSourceLinkName').textContent, 'Read');
@@ -239,6 +244,7 @@ test('Player.tick() and setupCleanWaveform() map story fields, dialogue turns, M
     assert.ok(!getEl('cleanLiveCaption').textContent.includes('[Vatzy]'));
     assert.equal(getEl('cleanDeeperSource').textContent, 'DD News');
     assert.ok(getEl('ambientStoryBackdrop').style.backgroundImage.includes('chilli.jpg'));
+    assert.ok(getEl('editorialHeroStage').style.backgroundImage.includes('chilli.jpg'));
     assert.equal(getEl('allStoriesProgressFill').style.width, '10.0%');
     assert.ok(getEl('cleanWaveBars').children.some((b) => b.classList.contains('active')));
     assert.ok(getEl('cleanWaveBars').children.some((b) => b.classList.contains('head')));

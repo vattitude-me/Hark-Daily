@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.36] - 2026-12-27
+
+### Fixed
+- **Full-bleed top hero stage (`web/index.html`, `web/css/styles.css`, `web/js/player.js`)**: Expanded the crisp story hero image via `.editorial-hero-stage` (`top: 0`, `height: 57dvh` mobile / `58vh` desktop) down to the metadata row with a smooth bottom alpha mask dissolving into the dark blurred color-bleed backdrop (`#ambientStoryBackdrop`).
+- **Decoupled section IDs from display labels (`web/js/player.js`, `web/js/app.js`)**: Added `sectionDisplayName()` so backend regional section IDs (`top_us`, `markets_in`, `politics_us`, etc.) always render as clean human labels (`TOP STORIES`, `MARKETS`, `POLITICS`, etc.) on `#cleanCatBadge`, `#rearCatBadge`, `#readerSectionBadge`, and section headers.
+
+---
+
 ## [1.0.35] - 2026-12-27
 
 ### Changed

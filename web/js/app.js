@@ -1,6 +1,6 @@
 import { api, fmtTime, h, icon, isAdmin, recordError, sb, store, timeAgo, toast, VOICES, voiceFor, voiceName, SECTIONS, DEFAULT_VOICE_ID, EDITIONS, defaultEdition, detectEditionFromIp } from './api.js';
 import { initNetwork, isOffline, isSlow, noteOk, noteSlow, timeoutFor } from './network.js';
-import { getDefaultCover, Player, posKeyFor, safeExternalUrl } from './player.js';
+import { getDefaultCover, Player, posKeyFor, safeExternalUrl, sectionDisplayName } from './player.js';
 import { Landing } from './landing.js';
 import { WelcomeSheet, DeleteAccountSheet, enablePush, installMode, isIOS, isInstalled, onInstallChange, promptInstall, pushSupported, requestNotificationPermission, wireSheet } from './sheets.js';
 import { SourcesPage } from './pages/sources.js';
@@ -2915,7 +2915,7 @@ function renderAllStoriesSheet() {
     ));
     if (!secStories.length) continue;
     secStories.forEach((s) => usedIds.add(s.id));
-    grouped.push({ key: filterKey, title: sec.title || filterKey, stories: secStories });
+    grouped.push({ key: filterKey, title: sec.title || sectionDisplayName(filterKey, b.sections) || filterKey, stories: secStories });
   }
   const leftoverStories = b.stories.filter((s) => !usedIds.has(s.id));
   if (leftoverStories.length) {
