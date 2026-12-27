@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.35] - 2026-12-27
+
+### Changed
+- **Top-half uncropped hero image over dark blurred color bleed (`web/css/styles.css`)**: Framed `#playerCoverImg` cleanly inside the top ~50% of the stage with `object-fit: contain` (preventing horizontal/vertical cropping across landscape, square, and portrait news photos) and turned `#ambientStoryBackdrop` + scrims into a soft dark blurred color bleed across the background and lower section.
+
+---
+
 ## [1.0.34] - 2026-12-27
 
 ### Removed
