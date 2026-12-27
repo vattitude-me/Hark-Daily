@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.31] - 2026-12-26
+
+### Fixed
+- **Continuous background playback in Chrome Android & PWAs (`web/js/player.js`, `web/js/storypack.js`, `web/audio/gap.mp3`)**:
+  - Added client-side CBR MP3 frame stripping (`stripMp3Frames`) and concatenation (`stitchMp3Buffers`) so episodes stream from a single continuous `audio/mpeg` Blob with exact frame-derived chapter/story offsets and zero mid-episode `<audio>` `src` swaps (keeping Android `AudioFocus` and `MediaSession` alive even when background JS is throttled).
+  - Pre-stitched the `sting-open` + `pod_open` opener (`> 5s`) ahead of playback and skipped standalone `< 5s` stings/gaps when transitioning un-stitched while hidden so Chromium never drops persistent `MediaSession` ownership on short clips.
+  - Re-encoded `web/audio/gap.mp3` to `24000 Hz` mono `80 kbps` CBR to match all story, banter, and sting assets, and aligned `STING_CLIPS` durations (`1.25s`, `0.60s`, `1.66s`) to actual file lengths.
+  - Fixed silent story-clip `play().catch()` failures (now retries via `retryClip()` or flags resume on foreground for `NotAllowedError`), avoided redundant `el.load()` on normal transitions, removed duplicate muted `#audioB` downloads when `fetch` is available, added `visibilitychange` resume handling, and added automatic fallback to per-clip remote streaming on any stitched playback error.
+- **Service Worker reload & Range guards (`web/js/app.js`, `web/sw.js`)**:
+  - Guarded Service Worker `controllerchange` and update reloads with `player.isActivePlayback` (covers `isTransitioningClip` and `wantsPlay`, not just `isPlaying`) so updates never reload the PWA mid-transition.
+  - Bypassed Service Worker cache interception when `Range:` headers are present so `<audio>` requests to `/audio/*.mp3` never receive a non-206 cached response.
+
+---
+
 ## [1.0.30] - 2026-12-26
 
 ### Fixed

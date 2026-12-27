@@ -4710,7 +4710,7 @@ function initPullToRefresh() {
 
         if (updateAvailable) {
           if (textEl) textEl.textContent = 'Updated app!';
-          if (!window.player?.isPlaying) {
+          if (!window.player?.isActivePlayback) {
             setTimeout(() => {
               window.location.reload();
             }, 350);
@@ -4747,7 +4747,7 @@ async function checkAppUpdate(silent = true) {
     await reg.update();
     if (reg.waiting || reg.installing) {
       reg.waiting?.postMessage?.({ type: 'SKIP_WAITING' });
-      if (!silent && !window.player?.isPlaying) {
+      if (!silent && !window.player?.isActivePlayback) {
         window.location.reload();
       }
       return true;
@@ -4838,7 +4838,7 @@ async function init() {
       if (!refreshing) {
         refreshing = true;
         // Cleanly reload to activate the latest shell if not actively playing
-        if (!window.player?.isPlaying) {
+        if (!window.player?.isActivePlayback) {
           window.location.reload();
         }
       }

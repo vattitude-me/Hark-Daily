@@ -63,6 +63,155 @@ export function toAbsoluteArtworkUrl(url) {
   return trimmed;
 }
 
+const MP3_VERSIONS = [2.5, null, 2, 1];
+const MP3_BITRATES_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+const MP3_BITRATES_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+const MP3_SAMPLE_RATES = {
+  1: [44100, 48000, 32000, 0],
+  2: [22050, 24000, 16000, 0],
+  2.5: [11025, 12000, 8000, 0],
+};
+
+function parseMp3FrameHeader(buf, offset) {
+  if (offset + 4 > buf.length) return null;
+  const b0 = buf[offset];
+  const b1 = buf[offset + 1];
+  const b2 = buf[offset + 2];
+  const b3 = buf[offset + 3];
+  if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
+  const verBits = (b1 >> 3) & 0x03;
+  const layerBits = (b1 >> 1) & 0x03;
+  if (verBits === 1 || layerBits !== 1) return null; // Layer III only
+  const version = MP3_VERSIONS[verBits];
+  const brIdx = (b2 >> 4) & 0x0f;
+  const srIdx = (b2 >> 2) & 0x03;
+  const padding = (b2 >> 1) & 0x01;
+  const channelMode = (b3 >> 6) & 0x03;
+  if (brIdx === 0 || brIdx === 15 || srIdx === 3) return null;
+  const bitrate = (version === 1 ? MP3_BITRATES_V1_L3[brIdx] : MP3_BITRATES_V2_L3[brIdx]) * 1000;
+  const sampleRate = MP3_SAMPLE_RATES[version][srIdx];
+  if (!bitrate || !sampleRate) return null;
+  const samplesPerFrame = version === 1 ? 1152 : 576;
+  const frameLen = Math.floor(((samplesPerFrame / 8) * bitrate) / sampleRate) + padding;
+  if (frameLen < 24 || offset + frameLen > buf.length) return null;
+  const channels = channelMode === 3 ? 1 : 2;
+  return { version, sampleRate, bitrate, channels, samplesPerFrame, frameLen };
+}
+
+function isMp3InfoFrame(buf, offset, frameLen) {
+  const end = Math.min(buf.length, offset + frameLen);
+  for (let i = offset + 4; i + 4 <= end; i += 1) {
+    const tag = String.fromCharCode(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]);
+    if (tag === 'Xing' || tag === 'Info' || tag === 'VBRI') return true;
+  }
+  return false;
+}
+
+/**
+ * Strip ID3v2/ID3v1 tags and Xing/Info/VBRI frames from an MP3 buffer.
+ * Returns raw contiguous MPEG Layer III frames plus exact frame-derived duration and CBR check.
+ */
+export function stripMp3Frames(input) {
+  if (!input) return null;
+  const u8 = input instanceof Uint8Array
+    ? input
+    : (input instanceof ArrayBuffer ? new Uint8Array(input) : null);
+  if (!u8 || u8.length < 24) return null;
+  let start = 0;
+  let end = u8.length;
+  // Skip leading ID3v2 tag(s)
+  while (start + 10 <= end && u8[start] === 0x49 && u8[start + 1] === 0x44 && u8[start + 2] === 0x33) {
+    const size = ((u8[start + 6] & 0x7f) << 21)
+      | ((u8[start + 7] & 0x7f) << 14)
+      | ((u8[start + 8] & 0x7f) << 7)
+      | (u8[start + 9] & 0x7f);
+    const footer = (u8[start + 5] & 0x10) ? 10 : 0;
+    start += 10 + size + footer;
+  }
+  // Skip trailing ID3v1 tag
+  if (end - start >= 128 && u8[end - 128] === 0x54 && u8[end - 127] === 0x41 && u8[end - 126] === 0x47) {
+    end -= 128;
+  }
+  let pos = start;
+  let first = null;
+  while (pos + 4 <= end) {
+    const hdr = parseMp3FrameHeader(u8, pos);
+    if (hdr && (pos + hdr.frameLen === end || parseMp3FrameHeader(u8, pos + hdr.frameLen))) {
+      first = hdr;
+      break;
+    }
+    pos += 1;
+  }
+  if (!first) return null;
+
+  let framesStart = pos;
+  let framesEnd = pos;
+  let frameCount = 0;
+  let duration = 0;
+  let skippedInfo = false;
+  let format = null;
+  let isCbr = true;
+
+  while (pos + 4 <= end) {
+    const hdr = parseMp3FrameHeader(u8, pos);
+    if (!hdr) break;
+    if (!skippedInfo && frameCount === 0 && isMp3InfoFrame(u8, pos, hdr.frameLen)) {
+      skippedInfo = true;
+      pos += hdr.frameLen;
+      framesStart = pos;
+      framesEnd = pos;
+      continue;
+    }
+    if (!format) {
+      format = { version: hdr.version, sampleRate: hdr.sampleRate, channels: hdr.channels, bitrate: hdr.bitrate };
+    } else if (
+      hdr.version !== format.version
+      || hdr.sampleRate !== format.sampleRate
+      || hdr.channels !== format.channels
+      || hdr.bitrate !== format.bitrate
+    ) {
+      isCbr = false;
+    }
+    frameCount += 1;
+    duration += hdr.samplesPerFrame / hdr.sampleRate;
+    pos += hdr.frameLen;
+    framesEnd = pos;
+  }
+  if (!frameCount || !format) return null;
+  return { bytes: u8.subarray(framesStart, framesEnd), format, frameCount, duration, isCbr };
+}
+
+/**
+ * Stitch ordered `{ clipIdx, buffer }` CBR MP3 buffers into contiguous frame slices
+ * with exact cumulative frame offsets. Returns `null` on format mismatch, VBR, or invalid bytes.
+ */
+export function stitchMp3Buffers(entries) {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const parts = [];
+  const offsets = [];
+  let format = null;
+  let cursor = 0;
+  for (const entry of entries) {
+    const parsed = stripMp3Frames(entry?.buffer);
+    if (!parsed || !parsed.isCbr) return null;
+    if (!format) {
+      format = parsed.format;
+    } else if (
+      parsed.format.version !== format.version
+      || parsed.format.sampleRate !== format.sampleRate
+      || parsed.format.channels !== format.channels
+      || parsed.format.bitrate !== format.bitrate
+    ) {
+      return null;
+    }
+    parts.push(parsed.bytes);
+    const start = cursor;
+    cursor += parsed.duration;
+    offsets.push({ clipIdx: entry.clipIdx, start, end: cursor, duration: parsed.duration });
+  }
+  return { parts, format, offsets, totalDuration: cursor };
+}
+
 export class Player extends EventTarget {
   constructor({ audio, preloader } = {}) {
     super();
@@ -80,6 +229,15 @@ export class Player extends EventTarget {
     this._blobCache = new Map();
     this._blobInflight = new Map();
     this._maxBlobCache = 3;
+    this._stitched = null;
+    this._stitchReady = null;
+    this._stitchInflight = null;
+    this._stitchAbort = null;
+    this._stitchKey = null;
+    this._rawClipBytes = new Map();
+    this._rawInflight = new Map();
+    this._maxStitchBytes = 32 * 1024 * 1024;
+    this._resumeOnVisible = false;
 
     if (this.audio) {
       this.audio.preload = 'auto';
@@ -279,11 +437,23 @@ export class Player extends EventTarget {
     // Setup authoritative playback audio element
     this.setupAudioElement(this.audio);
 
-    // Keep screen awake while playing in foreground
+    // Keep screen awake while playing in foreground and recover cleanly when returning
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && this.isPlaying) {
-          this.requestWakeLock();
+        if (document.visibilityState === 'visible') {
+          if (this.isPlaying) {
+            this.requestWakeLock();
+          } else if ((this.wantsPlay || this._resumeOnVisible) && !this.isTransitioningClip && this.audio && !this.audio.error) {
+            this._resumeOnVisible = false;
+            this.audio.play().catch(() => {
+              this.wantsPlay = false;
+              this.setPlaying(false);
+            });
+          }
+          if (this.briefing) {
+            this.tick();
+            this.updateMediaSession();
+          }
         }
       });
     }
@@ -324,16 +494,18 @@ export class Player extends EventTarget {
     audioEl.addEventListener('play', () => {
       if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
       this.isTransitioningClip = false;
+      this._resumeOnVisible = false;
       audioEl.muted = false;
-      if (audioEl.volume === 0) audioEl.volume = 1.0;
+      if (audioEl.volume < 0.05) audioEl.volume = 1.0;
       this.setPlaying(true);
       this.preloadNext();
+      this.startEpisodeStitch();
     });
     audioEl.addEventListener('playing', () => {
       if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
       this.isTransitioningClip = false;
       audioEl.muted = false;
-      if (audioEl.volume === 0) audioEl.volume = 1.0;
+      if (audioEl.volume < 0.05) audioEl.volume = 1.0;
       this.setPlaying(true);
     });
     audioEl.addEventListener('pause', () => {
@@ -350,8 +522,12 @@ export class Player extends EventTarget {
     });
     audioEl.addEventListener('error', (e) => {
       console.warn('[player] audio error:', e);
+      if (this._stitched) {
+        this._fallbackFromStitched(this.position, this.wantsPlay !== false);
+        return;
+      }
       const clip = this.clips?.[this.index];
-      if ((clip?.gap || clip?.banter || clip?.note) && this.clips && this.index + 1 < this.clips.length) {
+      if ((clip?.gap || clip?.banter || clip?.note || clip?.sting) && this.clips && this.index + 1 < this.clips.length) {
         console.log('[player] transition audio error, advancing to next clip');
         this.isTransitioningClip = true;
         this.loadClip(this.index + 1, { seek: 0, autoplay: true, forceReload: true });
@@ -492,6 +668,10 @@ export class Player extends EventTarget {
     return Boolean(this.audio && !this.audio.paused && !this.audio.ended);
   }
 
+  get isActivePlayback() {
+    return Boolean(this.isPlaying || this.isTransitioningClip || this.wantsPlay);
+  }
+
   /**
    * The floating player is docked above the toolbar whenever a briefing is loaded.
    */
@@ -503,12 +683,18 @@ export class Player extends EventTarget {
 
   /** Seconds into the whole briefing (not the current clip). */
   get position() {
+    if (this._stitched) {
+      return this._stitched.baseTime + ((this.audio && this.audio.currentTime) || 0);
+    }
     if (!this.clips) return (this.audio && this.audio.currentTime) || 0;
     return (this.clips[this.index]?.start || 0) + ((this.audio && this.audio.currentTime) || 0);
   }
 
   /** Total briefing length. */
   get total() {
+    if (this._stitched?.isFull) {
+      return this._stitched.totalDuration || (this.audio && this.audio.duration) || this.briefing?.duration || 0;
+    }
     if (!this.clips) return (this.audio && this.audio.duration) || this.briefing?.duration || 0;
     return this.clips.length ? this.clips[this.clips.length - 1].end : 0;
   }
@@ -586,6 +772,278 @@ export class Player extends EventTarget {
       });
   }
 
+  _revokeBlobUrl(url) {
+    if (!url) return;
+    try {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    } catch {}
+  }
+
+  _briefingKey(b = this.briefing) {
+    return `${b?.date || ''}|${b?.mode || ''}|${b?.edition || ''}|${b?.lengthPreset || 'full'}|${b?.voice?.id || ''}|${this.clips?.length || 0}`;
+  }
+
+  _clearStitch() {
+    if (this._stitchAbort) {
+      try { this._stitchAbort.abort(); } catch {}
+    }
+    const stitchedUrl = this._stitched?.blobUrl || null;
+    const readyUrl = this._stitchReady?.blobUrl || null;
+    this._stitched = null;
+    this._stitchReady = null;
+    this._stitchInflight = null;
+    this._stitchAbort = null;
+    this._stitchKey = null;
+    this._rawClipBytes?.clear?.();
+    this._rawInflight?.clear?.();
+    if (stitchedUrl) this._revokeBlobUrl(stitchedUrl);
+    if (readyUrl && readyUrl !== stitchedUrl) this._revokeBlobUrl(readyUrl);
+  }
+
+  _fetchClipBytes(url, signal) {
+    if (!url || typeof fetch !== 'function') return Promise.resolve(null);
+    if (this._rawClipBytes.has(url)) return Promise.resolve(this._rawClipBytes.get(url));
+    if (this._rawInflight.has(url)) return this._rawInflight.get(url);
+    const p = fetch(url, signal ? { signal } : undefined)
+      .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (buf && buf.byteLength > 0) this._rawClipBytes.set(url, buf);
+        return buf && buf.byteLength > 0 ? buf : null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this._rawInflight.delete(url);
+      });
+    this._rawInflight.set(url, p);
+    return p;
+  }
+
+  async _buildStitchedRange(startIdx, endIdx, { concurrency = 6, signal } = {}) {
+    if (!this.clips || startIdx < 0 || endIdx >= this.clips.length || endIdx < startIdx) return null;
+    if (typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Blob === 'undefined') {
+      return null;
+    }
+    const expectedKey = this._briefingKey();
+    const indices = [];
+    for (let i = startIdx; i <= endIdx; i += 1) {
+      if (!this.clips[i]?.url) return null;
+      indices.push(i);
+    }
+    const results = new Array(indices.length);
+    let cursor = 0;
+    let totalBytes = 0;
+    let failed = false;
+    const workerCount = Math.max(1, Math.min(concurrency, indices.length));
+    const worker = async () => {
+      while (!failed && cursor < indices.length) {
+        if (signal?.aborted || this._briefingKey() !== expectedKey) {
+          failed = true;
+          return;
+        }
+        const slot = cursor++;
+        const clipIdx = indices[slot];
+        const buf = await this._fetchClipBytes(this.clips[clipIdx].url, signal);
+        if (!buf || signal?.aborted || this._briefingKey() !== expectedKey) {
+          failed = true;
+          return;
+        }
+        totalBytes += buf.byteLength;
+        if (totalBytes > (this._maxStitchBytes || 32 * 1024 * 1024)) {
+          failed = true;
+          return;
+        }
+        results[slot] = { clipIdx, buffer: buf };
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (failed || signal?.aborted || this._briefingKey() !== expectedKey) return null;
+    const stitched = stitchMp3Buffers(results);
+    if (!stitched) return null;
+    const blobUrl = URL.createObjectURL(new Blob(stitched.parts, { type: 'audio/mpeg' }));
+    return {
+      blobUrl,
+      startIdx,
+      endIdx,
+      offsets: stitched.offsets,
+      baseTime: this.clips[startIdx]?.start || 0,
+      totalDuration: stitched.totalDuration,
+      isFull: startIdx === 0 && endIdx === this.clips.length - 1,
+      briefingKey: expectedKey,
+    };
+  }
+
+  _prepareOpenerStitch() {
+    if (!this.clips || this.clips.length < 2) return null;
+    if (!this.clips[0]?.sting || !this.clips[1]?.url) return null;
+    if (isOffline() || isSlow()) return null;
+    if (typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    if (this._stitched?.isFull || this._stitchReady?.isFull) return null;
+    const expectedKey = this._briefingKey();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    return this._buildStitchedRange(0, 1, { concurrency: 2, signal: ctrl?.signal })
+      .then((stream) => {
+        if (!stream) return null;
+        if (this._briefingKey() !== expectedKey || this._stitched?.isFull || this._stitchReady?.isFull) {
+          this._revokeBlobUrl(stream.blobUrl);
+          return null;
+        }
+        const prevReady = this._stitchReady;
+        this._stitchReady = stream;
+        if (prevReady && prevReady.blobUrl !== stream.blobUrl && prevReady.blobUrl !== this._stitched?.blobUrl) {
+          this._revokeBlobUrl(prevReady.blobUrl);
+        }
+        return stream;
+      })
+      .catch(() => null);
+  }
+
+  startEpisodeStitch() {
+    if (!this.clips || this.clips.length <= 1) return null;
+    if (isOffline() || isSlow()) return null;
+    if (typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    if (this._stitched?.isFull || this._stitchReady?.isFull) return null;
+    const expectedKey = this._briefingKey();
+    if (this._stitchInflight && this._stitchKey === expectedKey) return this._stitchInflight;
+
+    if (this._stitchAbort) {
+      try { this._stitchAbort.abort(); } catch {}
+    }
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    this._stitchAbort = ctrl;
+    this._stitchKey = expectedKey;
+    const promise = this._buildStitchedRange(0, this.clips.length - 1, { concurrency: 6, signal: ctrl?.signal })
+      .then((stream) => {
+        if (!stream) return null;
+        if (this._briefingKey() !== expectedKey) {
+          this._revokeBlobUrl(stream.blobUrl);
+          return null;
+        }
+        const prevReady = this._stitchReady;
+        this._stitchReady = stream;
+        this._rawClipBytes?.clear?.();
+        if (prevReady && prevReady.blobUrl !== stream.blobUrl && prevReady.blobUrl !== this._stitched?.blobUrl) {
+          this._revokeBlobUrl(prevReady.blobUrl);
+        }
+        return stream;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (this._stitchInflight === promise) {
+          this._stitchInflight = null;
+          this._stitchAbort = null;
+        }
+      });
+    this._stitchInflight = promise;
+    return promise;
+  }
+
+  _reconcileFullTimeline(offsets, totalDuration) {
+    if (!Array.isArray(offsets) || !this.clips) return;
+    const r3 = (n) => Math.round(n * 1000) / 1000;
+    const r2 = (n) => Math.round(n * 100) / 100;
+    for (const off of offsets) {
+      const clip = this.clips[off.clipIdx];
+      if (!clip) continue;
+      clip.start = r3(off.start);
+      clip.end = r3(off.end);
+      clip.duration = r3(off.duration);
+    }
+    const byId = new Map(this.clips.map((c) => [c.id, c]));
+    for (const list of [this.chapters, this.briefing?.chapters, this.briefing?.stories]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const match = item && byId.get(item.id);
+        if (match) {
+          item.start = match.start;
+          item.end = match.end;
+        }
+      }
+    }
+    if (this.briefing) this.briefing.duration = r2(totalDuration);
+    if (this.el?.seg) this.buildSegments();
+  }
+
+  _activateStitchedStream(stream, { clipIdx = 0, localSeek = 0, autoplay = true } = {}) {
+    const el = this.audio;
+    if (!stream || !el) return false;
+    const prevStitchedUrl = this._stitched?.blobUrl || null;
+    if (this._stitchReady === stream) this._stitchReady = null;
+    this._stitched = stream;
+
+    if (stream.isFull) {
+      this._reconcileFullTimeline(stream.offsets, stream.totalDuration);
+      this._clearBlobCache();
+    }
+
+    const entry = stream.offsets.find((o) => o.clipIdx === clipIdx) || stream.offsets[0];
+    const target = Math.max(0, Math.min(stream.totalDuration, (entry?.start || 0) + Math.max(0, localSeek)));
+    this.index = clipIdx;
+
+    if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
+    if (autoplay) {
+      this.isTransitioningClip = true;
+      this._transitionSafetyTimer = setTimeout(() => {
+        this.isTransitioningClip = false;
+      }, 5000);
+    } else {
+      this.isTransitioningClip = false;
+    }
+
+    el.dataset.clip = stream.isFull ? 'stitched-full' : 'stitched-opener';
+    el.src = stream.blobUrl;
+    if (prevStitchedUrl && prevStitchedUrl !== stream.blobUrl) {
+      this._revokeBlobUrl(prevStitchedUrl);
+    }
+    if (target > 0) {
+      const applySeek = () => { try { el.currentTime = target; } catch { /* not seekable yet */ } };
+      if (el.readyState >= 1) applySeek();
+      else el.addEventListener('loadedmetadata', applySeek, { once: true });
+    }
+    el.playbackRate = this.speed;
+    el.volume = 1.0;
+    el.muted = false;
+    if (autoplay) {
+      this.primeAudioChannels();
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
+          this.isTransitioningClip = false;
+        }).catch((err) => {
+          if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
+          this.isTransitioningClip = false;
+          console.warn('[player] stitched play failed:', err);
+          if (err?.name === 'NotAllowedError') {
+            this._resumeOnVisible = true;
+            this.setPlaying(false);
+          } else {
+            this._fallbackFromStitched(stream.baseTime + target, true);
+          }
+        });
+      } else {
+        if (this._transitionSafetyTimer) clearTimeout(this._transitionSafetyTimer);
+        this.isTransitioningClip = false;
+      }
+    }
+    return true;
+  }
+
+  _fallbackFromStitched(timelinePos, autoplay = true) {
+    const oldBlobUrl = this._stitched?.blobUrl || null;
+    const readySame = this._stitchReady?.blobUrl === oldBlobUrl;
+    this._stitched = null;
+    if (readySame) this._stitchReady = null;
+    const idx = this.clips?.length ? this.clipIndexAt(timelinePos) : 0;
+    const seek = this.clips?.[idx] ? Math.max(0, timelinePos - (this.clips[idx].start || 0)) : 0;
+    this.loadClip(idx, { seek, autoplay, forceReload: true });
+    if (oldBlobUrl) this._revokeBlobUrl(oldBlobUrl);
+  }
+
   /** Make clip `i` active, optionally seeking within it, and pre-buffer the next one. */
   loadClip(i, { seek = 0, autoplay = null, forceReload = false } = {}) {
     const play = autoplay === null ? this.isPlaying : autoplay;
@@ -619,7 +1077,9 @@ export class Player extends EventTarget {
     if (needsLoad) {
       el.dataset.clip = String(i);
       el.src = targetSrc;
-      try { el.load(); } catch {}
+      if (forceReload) {
+        try { el.load(); } catch {}
+      }
     }
     if (seek > 0) {
       const applySeek = () => { try { el.currentTime = seek; } catch { /* not seekable yet */ } };
@@ -631,6 +1091,9 @@ export class Player extends EventTarget {
     el.muted = false;
     if (play) {
       this.primeAudioChannels();
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
       const p = el.play();
       if (p && typeof p.then === 'function') {
         p.then(() => {
@@ -645,10 +1108,17 @@ export class Player extends EventTarget {
             this.loadClip(i, { seek, autoplay: true, forceReload: true });
             return;
           }
-          if ((clip?.gap || clip?.banter || clip?.note) && this.clips && this.index + 1 < this.clips.length) {
+          if ((clip?.gap || clip?.banter || clip?.note || clip?.sting) && this.clips && this.index + 1 < this.clips.length) {
             console.log('[player] transition audio play failed, advancing to next clip');
             this.isTransitioningClip = true;
             this.loadClip(this.index + 1, { seek: 0, autoplay: true, forceReload: true });
+            return;
+          }
+          if (err?.name === 'NotAllowedError') {
+            this._resumeOnVisible = true;
+            this.setPlaying(false);
+          } else {
+            this.retryClip();
           }
         });
       } else {
@@ -667,23 +1137,22 @@ export class Player extends EventTarget {
     return b && b.length > 0 && b.end(b.length - 1) >= el.duration - 0.5;
   }
 
-  /** Pre-buffer the following clip silently into cache using the secondary audio preloader. */
+  /** Pre-buffer the following clip silently into cache without churning a second media player. */
   preloadNext() {
-    if (!this.clips || !this.isPlaying) return;
+    if (!this.clips || !this.isPlaying || this._stitched?.isFull) return;
     let nextIdx = this.index + 1;
     while (nextIdx < this.clips.length && this.clips[nextIdx]?.gap) {
       nextIdx++;
     }
     const next = this.clips[nextIdx];
     if (!next || !next.url) return;
-    const preloader = this.preloader;
-    if (!preloader) return;
 
     // On a weak link the next clip would compete with the one playing. Wait until the current clip
     // has fully buffered; the 'progress' listener calls back in.
     if (isSlow() && !this.currentClipBuffered()) return;
 
-    if (!this._blobCache?.has(next.url) && preloader.dataset.clip !== String(nextIdx)) {
+    const preloader = this.preloader;
+    if (typeof fetch !== 'function' && preloader && !this._blobCache?.has(next.url) && preloader.dataset.clip !== String(nextIdx)) {
       preloader.dataset.clip = String(nextIdx);
       preloader.preload = 'auto';
       preloader.src = next.url;
@@ -699,23 +1168,76 @@ export class Player extends EventTarget {
     }
   }
 
-  /** A clip finished: advance directly to next clip on the authoritative audio channel. */
+  /** A clip finished: advance cleanly into the stitched stream or next clip. */
   onEnded() {
-    if (this.clips && this.index + 1 < this.clips.length) {
-      this.isTransitioningClip = true;
-      const nextIdx = this.index + 1;
-      const nextUrl = this.clips[nextIdx]?.url;
-      const hasBlob = Boolean(nextUrl && this._blobCache?.has(nextUrl));
-      this.loadClip(nextIdx, { seek: 0, autoplay: true, forceReload: !hasBlob });
-      this.tick();
-      this.syncPositionState();
-      return;
+    if (this._stitched) {
+      if (this._stitched.isFull || !this.clips || this._stitched.endIdx >= this.clips.length - 1) {
+        this.isTransitioningClip = false;
+        this.wantsPlay = false;
+        this.setPlaying(false);
+        const posKey = posKeyFor(this.briefing);
+        store.set(posKey, 0);
+        if (this.el?.state) this.el.state.textContent = 'Finished';
+        if (this.el?.title) this.el.title.textContent = "That's today's episode. Have a great day!";
+        this.dispatchEvent(new CustomEvent('finished', { detail: { briefing: this.briefing } }));
+        return;
+      }
+      let nextIdx = this._stitched.endIdx + 1;
+      if (this._stitchReady && this._stitchReady.startIdx <= nextIdx && nextIdx <= this._stitchReady.endIdx) {
+        this._activateStitchedStream(this._stitchReady, { clipIdx: nextIdx, localSeek: 0, autoplay: true });
+        this.tick();
+        this.syncPositionState();
+        return;
+      }
+      const oldBlobUrl = this._stitched.blobUrl;
+      this._stitched = null;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        while (nextIdx < this.clips.length && (this.clips[nextIdx]?.sting || this.clips[nextIdx]?.gap)) {
+          nextIdx += 1;
+        }
+      }
+      if (nextIdx < this.clips.length) {
+        this.isTransitioningClip = true;
+        const nextUrl = this.clips[nextIdx]?.url;
+        const hasBlob = Boolean(nextUrl && this._blobCache?.has(nextUrl));
+        this.loadClip(nextIdx, { seek: 0, autoplay: true, forceReload: !hasBlob });
+        if (oldBlobUrl) this._revokeBlobUrl(oldBlobUrl);
+        this.tick();
+        this.syncPositionState();
+        return;
+      }
+      if (oldBlobUrl) this._revokeBlobUrl(oldBlobUrl);
     }
+    if (this.clips && this.index + 1 < this.clips.length) {
+      let nextIdx = this.index + 1;
+      if (this._stitchReady && this._stitchReady.startIdx <= nextIdx && nextIdx <= this._stitchReady.endIdx) {
+        this._activateStitchedStream(this._stitchReady, { clipIdx: nextIdx, localSeek: 0, autoplay: true });
+        this.tick();
+        this.syncPositionState();
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        while (nextIdx < this.clips.length && (this.clips[nextIdx]?.sting || this.clips[nextIdx]?.gap)) {
+          nextIdx += 1;
+        }
+      }
+      if (nextIdx < this.clips.length) {
+        this.isTransitioningClip = true;
+        const nextUrl = this.clips[nextIdx]?.url;
+        const hasBlob = Boolean(nextUrl && this._blobCache?.has(nextUrl));
+        this.loadClip(nextIdx, { seek: 0, autoplay: true, forceReload: !hasBlob });
+        this.tick();
+        this.syncPositionState();
+        return;
+      }
+    }
+    this.isTransitioningClip = false;
+    this.wantsPlay = false;
     this.setPlaying(false);
     const posKey = posKeyFor(this.briefing);
     store.set(posKey, 0);
-    this.el.state.textContent = 'Finished';
-    this.el.title.textContent = "That's today's episode. Have a great day!";
+    if (this.el?.state) this.el.state.textContent = 'Finished';
+    if (this.el?.title) this.el.title.textContent = "That's today's episode. Have a great day!";
     this.dispatchEvent(new CustomEvent('finished', { detail: { briefing: this.briefing } }));
   }
 
@@ -724,12 +1246,14 @@ export class Player extends EventTarget {
     const prevVoice = this.briefing?.voice?.id || '';
     const nextVoice = briefing.voice?.id || '';
     const sameVoice = !prevVoice || !nextVoice || prevVoice === nextVoice;
+    const sameLength = (this.briefing?.lengthPreset || 'full') === (briefing.lengthPreset || 'full');
     const isSameBriefing = Boolean(
       this.briefing &&
       this.briefing.date === briefing.date &&
       this.briefing.mode === briefing.mode &&
       this.briefing.edition === briefing.edition &&
-      sameVoice
+      sameVoice &&
+      sameLength
     );
     const curPos = this.position;
 
@@ -738,6 +1262,16 @@ export class Player extends EventTarget {
     this.clips = briefing.clips && briefing.clips.length ? briefing.clips : null;
 
     if (isSameBriefing && this.clips && this.clips.length) {
+      if (this._stitched) {
+        if (this._stitched.isFull) {
+          this._reconcileFullTimeline(this._stitched.offsets, this._stitched.totalDuration);
+        } else {
+          this.buildSegments();
+        }
+        this.tick();
+        this.updateMediaSession();
+        return;
+      }
       // Re-align with current timeline position without tearing down playback or restarting at clip 0
       this.index = this.clipIndexAt(curPos);
       const activeClip = this.clips[this.index];
@@ -754,6 +1288,7 @@ export class Player extends EventTarget {
     this.current = null;
     this.index = 0;
     this._lastNativeSyncKey = null;
+    this._clearStitch();
     this._clearBlobCache();
     if (typeof document !== 'undefined') {
       const transText = document.getElementById('transcriptText');
@@ -785,8 +1320,12 @@ export class Player extends EventTarget {
     this.renderSpeedPills();
     this.syncSpeedPills();
 
-    if (this.clips) this.loadClip(0);
-    else if (this.audio) this.audio.src = briefing.audio_url;
+    if (this.clips) {
+      this.loadClip(0);
+      this._prepareOpenerStitch();
+    } else if (this.audio) {
+      this.audio.src = briefing.audio_url;
+    }
     this.buildSegments();
     const posKey = posKeyFor(briefing);
     const saved = store.get(posKey, 0);
@@ -868,11 +1407,29 @@ export class Player extends EventTarget {
       this.audio.pause();
     } else {
       this.primeAudioChannels();
+      this.wantsPlay = true;
+      this._resumeOnVisible = false;
+      this.startEpisodeStitch();
       if (typeof window !== 'undefined') {
         window.trackEvent?.('play_briefing', {
           mode: this.briefing.mode || 'podcast',
           title: this.briefing.title,
         });
+      }
+      if (this._stitched && this.audio.src === this._stitched.blobUrl && !this.audio.error) {
+        const p = this.audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch((err) => {
+            console.warn('[player] stitched resume failed:', err);
+            if (err?.name === 'NotAllowedError') {
+              this._resumeOnVisible = true;
+              this.setPlaying(false);
+            } else {
+              this._fallbackFromStitched(this.position, true);
+            }
+          });
+        }
+        return;
       }
       if (this.clips && this.clips.length) {
         let targetIdx = this.clipIndexAt(this.position);
@@ -884,6 +1441,19 @@ export class Player extends EventTarget {
         if (curDur > 0 && curTime >= curDur - 0.2 && targetIdx + 1 < this.clips.length) {
           targetIdx += 1;
           this.loadClip(targetIdx, { seek: 0, autoplay: true, forceReload: true });
+          return;
+        }
+
+        if (this._stitchReady && this._stitchReady.startIdx <= targetIdx && targetIdx <= this._stitchReady.endIdx) {
+          const localSeek = Math.max(0, this.position - (this.clips[targetIdx]?.start || 0));
+          this._activateStitchedStream(this._stitchReady, { clipIdx: targetIdx, localSeek, autoplay: true });
+          return;
+        }
+
+        // If the opener stitch isn't ready yet, skip the 1.25s sting so Chromium's
+        // first user-gesture clip exceeds the 5s MediaSession threshold immediately.
+        if (targetIdx === 0 && this.clips[0]?.sting && this.clips[1]) {
+          this.loadClip(1, { seek: 0, autoplay: true, forceReload: true });
           return;
         }
 
@@ -932,6 +1502,33 @@ export class Player extends EventTarget {
     if (!this.briefing) return;
     const limit = this.total || this.briefing.duration || 0;
     const t = Math.max(0, Math.min(seconds, limit));
+    if (this._stitched) {
+      const sStart = this._stitched.baseTime;
+      const sEnd = sStart + this._stitched.totalDuration;
+      if (t >= sStart - 0.05 && t <= sEnd - 0.05) {
+        const local = Math.max(0, Math.min(this._stitched.totalDuration, t - sStart));
+        if (this.audio.readyState >= 1) this.audio.currentTime = local;
+        else this.audio.addEventListener('loadedmetadata', () => { this.audio.currentTime = local; }, { once: true });
+        if (this.clips) this.index = this.clipIndexAt(t);
+        this.tick();
+        this.syncPositionState();
+        return;
+      }
+      const targetIdx = this.clips ? this.clipIndexAt(t) : 0;
+      const localSeek = this.clips?.[targetIdx] ? Math.max(0, t - (this.clips[targetIdx].start || 0)) : 0;
+      if (this._stitchReady && this._stitchReady.startIdx <= targetIdx && targetIdx <= this._stitchReady.endIdx) {
+        this._activateStitchedStream(this._stitchReady, { clipIdx: targetIdx, localSeek, autoplay: this.isPlaying });
+        this.tick();
+        this.syncPositionState();
+        return;
+      }
+      const oldBlobUrl = this._stitched.blobUrl;
+      this._stitched = null;
+      if (this.clips) this.loadClip(targetIdx, { seek: localSeek });
+      if (oldBlobUrl) this._revokeBlobUrl(oldBlobUrl);
+      this.tick();
+      return;
+    }
     if (this.clips) {
       const i = this.clipIndexAt(t);
       if (i !== this.index) {
@@ -1363,6 +1960,9 @@ export class Player extends EventTarget {
     if (!b) return;
     const dur = this.total || b.duration || 0;
     const t = this.position;
+    if (this._stitched && this.clips?.length) {
+      this.index = this.clipIndexAt(t);
+    }
     const frac = dur ? Math.min(1, Math.max(0, t / dur)) : 0;
     if (t > 0 && Math.round(t) % 5 === 0) {
       const posKey = posKeyFor(b);

@@ -2,7 +2,7 @@
 // serving cached modules beside a fresh index.html ran old and new code together. Fonts, icons and
 // shell audio rarely change and stay cache-first. Supabase (data, audio) and CDN requests are
 // cross-origin and go straight to the network.
-const CACHE = 'hark-daily-v125';
+const CACHE = 'hark-daily-v126';
 // On a weak link, fall back to the cached copy rather than hold the boot for a slow download.
 const NETWORK_WAIT_MS = 1500;
 const SHELL = [
@@ -40,6 +40,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname.endsWith('.mp3') && !url.pathname.startsWith('/audio/')) return;
+  if (e.request.headers.has('range')) return;
 
   // Cache-first for assets that rarely change, refreshed in the background.
   const isAsset = url.pathname.startsWith('/fonts/') ||

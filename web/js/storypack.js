@@ -250,9 +250,9 @@ export const BREATH = 0.8;
 const GAP_URL = '/audio/gap.mp3';
 
 export const STING_CLIPS = {
-  open: { id: 'sting-open', url: '/audio/sting-open.mp3', duration: 1.2 },
-  section: { id: 'sting-section', url: '/audio/sting-section.mp3', duration: 0.55 },
-  close: { id: 'sting-close', url: '/audio/sting-close.mp3', duration: 1.6 },
+  open: { id: 'sting-open', url: '/audio/sting-open.mp3', duration: 1.25 },
+  section: { id: 'sting-section', url: '/audio/sting-section.mp3', duration: 0.60 },
+  close: { id: 'sting-close', url: '/audio/sting-close.mp3', duration: 1.66 },
 };
 
 /**
