@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.32] - 2026-12-26
+
+### Added
+- **Shareable Weekend Rewind & Bonus Segments (`web/js/storypack.js`, `web/js/player.js`, `web/js/app.js`, `web/api/share.js`, `web/css/styles.css`)**:
+  - Added share link support (`/s/:date/pod_weekend_rewind_{ca,us,in}` and `/s/:date/pod_closer_special`) with OpenGraph previews backed by `podcast_clips` in `/api/share`.
+  - Added `player.shareTargetFor()` so the main card Share button (and hero Share button) shares the active Weekend Rewind or Bonus Segment directly.
+  - Listed special closing segments with dedicated Play and Share buttons at the bottom of the **All Stories** sheet (`#cleanStoriesList`), and supported deep-linking straight to them even when `3 min` mode is active.
+
+### Fixed
+- **Bonus Segment / Weekend Rewind Next-button loop-back (`web/js/storypack.js`, `web/js/player.js`)**:
+  - Removed `section: 'top'` tagging from closing specials (`pod_weekend_rewind_*` and `pod_closer_special`) and guarded `storyFor()`, `nextChapter()`, `prevChapter()`, `setupCardSwipe()`, and the card counter/rear preview with `isClosingChapter()` / `isSpecialSegmentId()` so **Next** advances cleanly (`Last Story → Weekend Rewind → Bonus Segment → Sign-off`) instead of looping back to Story #2.
+
+---
+
 ## [1.0.31] - 2026-12-26
 
 ### Fixed

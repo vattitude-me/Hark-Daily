@@ -255,6 +255,10 @@ export const STING_CLIPS = {
   close: { id: 'sting-close', url: '/audio/sting-close.mp3', duration: 1.66 },
 };
 
+export function isSpecialSegmentId(id) {
+  return Boolean(id && (/^pod_closer_special$/i.test(id) || /^pod_weekend_rewind_(?:ca|us|in)$/i.test(id)));
+}
+
 /**
  * Slice a chosen lineup cleanly for duration mood presets ('short' ~3 min, 'medium' ~8 min, 'full').
  * Keeps the #1 story per section first so listeners always hear the breadth of the news.
@@ -846,9 +850,10 @@ export function buildBriefing(rows, settings, {
     const start = round(cursor);
     const end = round(cursor + duration);
     const title = banterTitle(clip.clip_key, sectionKey, { edition, hour });
+    const audioPath = clip.audio_path || null;
     clips.push({ id: clip.clip_key, url: clipUrl(clip.audio_path), duration, section: sectionKey, rank: 0,
-      title, text: clip.text, start, end, note: true, banter: true });
-    chapters.push({ id: clip.clip_key, kind: 'note', title, text: clip.text, start, end, section: sectionKey });
+      title, text: clip.text, start, end, note: true, banter: true, audio_path: audioPath });
+    chapters.push({ id: clip.clip_key, kind: 'note', title, text: clip.text, start, end, section: sectionKey, audio_path: audioPath });
     cursor += duration;
   };
 
@@ -945,8 +950,12 @@ export function buildBriefing(rows, settings, {
   // The sign-off, after a breath, so the brief does not stop dead on the last story.
   if (storyPlayed) breath();
   if (isPodcast) {
-    if (pod.weekendRewind && lengthPreset !== 'short') sayBanter(pod.weekendRewind, editionSectionKey('top', edition));
-    if (pod.closerSpecial && lengthPreset !== 'short') sayBanter(pod.closerSpecial, editionSectionKey('top', edition));
+    if (pod.weekendRewind && (lengthPreset !== 'short' || targetStory === pod.weekendRewind.clip_key)) {
+      sayBanter(pod.weekendRewind, null);
+    }
+    if (pod.closerSpecial && (lengthPreset !== 'short' || targetStory === 'pod_closer_special')) {
+      sayBanter(pod.closerSpecial, null);
+    }
     sayBanter(pod.close);
     saySting('close');
   } else {

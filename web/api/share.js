@@ -55,6 +55,21 @@ export function parseShareSlug(rawSlug) {
   const slug = String(rawSlug || '').trim().replace(/^\/+|\/+$/g, '');
   if (!slug) return { storyId: null, section: null, rank: null, hash: null };
 
+  // Special closing segments (Bonus Segment / Weekend Rewind)
+  const specialMatch = slug.match(/^(pod_closer_special|pod_weekend_rewind_(ca|us|in))$/i);
+  if (specialMatch) {
+    const lower = specialMatch[1].toLowerCase();
+    return {
+      storyId: lower,
+      clipKey: lower,
+      isSpecial: true,
+      edition: specialMatch[2] ? specialMatch[2].toLowerCase() : null,
+      section: lower === 'pod_closer_special' ? 'bonus' : 'rewind',
+      rank: null,
+      hash: null,
+    };
+  }
+
   // Pure 8-character unique story key (region- and rank-independent)
   if (/^[0-9a-f]{8}$/i.test(slug)) {
     const key = slug.toLowerCase();
@@ -144,6 +159,52 @@ async function loadIndexHtml() {
   return cachedIndexHtml;
 }
 
+async function fetchSpecialClipMeta(date, parsed) {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !parsed?.clipKey) return null;
+  const endpoint = `${SUPABASE_URL}/rest/v1/podcast_clips?date=eq.${encodeURIComponent(date)}&clip_key=eq.${encodeURIComponent(parsed.clipKey)}&select=date,hosts,clip_key,text,duration,audio_path`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const resp = await fetch(endpoint, {
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const rows = await resp.json();
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const row = rows.find((r) => r.hosts === 'vatzy_reference+mina_reference')
+      || rows.find((r) => r.hosts === 'matthew_reference+kelly_reference')
+      || rows[0];
+    const titles = {
+      pod_weekend_rewind_ca: 'Weekend Rewind · Canada Briefing',
+      pod_weekend_rewind_us: 'Weekend Rewind · US Briefing',
+      pod_weekend_rewind_in: 'Weekend Rewind · India Briefing',
+      pod_closer_special: 'Bonus Segment · Vatzy & Mina',
+    };
+    return {
+      isSpecial: true,
+      clip_key: row.clip_key,
+      edition: parsed.edition || null,
+      section: parsed.section,
+      rank: 0,
+      title: titles[row.clip_key] || 'Bonus Segment · Vatzy & Mina',
+      source: 'Vatzy & Mina',
+      duration: row.duration,
+      audio_path: row.audio_path,
+      image: null,
+      script: row.text || '',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default async function handler(req, res) {
   const CANONICAL_ORIGIN = 'https://hark.vattitude.ca';
   const reqHost = ((req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0] || '').trim().toLowerCase();
@@ -175,7 +236,9 @@ export default async function handler(req, res) {
   }
 
   const parsed = parseShareSlug(slug);
-  const storyRow = await fetchStoryMeta(date, parsed);
+  const storyRow = parsed.isSpecial
+    ? await fetchSpecialClipMeta(date, parsed)
+    : await fetchStoryMeta(date, parsed);
 
   let html = await loadIndexHtml();
 
@@ -222,8 +285,11 @@ export default async function handler(req, res) {
   const sharedPayload = {
     notFound: isNotFound,
     expired: isExpired,
+    isSpecial: Boolean(storyRow?.isSpecial || parsed.isSpecial),
+    clipKey: storyRow?.clip_key || parsed.clipKey || null,
+    edition: storyRow?.edition || parsed.edition || null,
     date: date || null,
-    story: storyRow ? `${storyRow.section}-${storyRow.rank}` : parsed.storyId,
+    story: storyRow ? (storyRow.isSpecial ? storyRow.clip_key : `${storyRow.section}-${storyRow.rank}`) : parsed.storyId,
     hash: parsed.hash || null,
     title: storyRow?.title || null,
     audio: storyRow?.audio_path

@@ -20,7 +20,11 @@ writeFileSync(join(dir, 'api.mjs'), `export const SECTIONS = {
   markets: { title: 'Markets' }, ai: { title: 'AI' }, tech: { title: 'Tech' },
   politics: { title: 'Politics' }, entertainment: { title: 'Entertainment' },
   science: { title: 'Science' }, sports: { title: 'Sports' },
-}; export const voiceName = (v) => v;`);
+};
+export const voiceName = (v) => v;
+export const fmtTime = (s) => String(Math.floor(s || 0));
+export const h = (tag, attrs, ...children) => ({ tag, attrs, children });
+export const store = { get: (_k, d) => d, set: () => {} };`);
 
 const {
   buildFallbackPoll,
@@ -37,6 +41,13 @@ const {
   toggleSavedStory,
 } = await import(join(dir, 'engagement.mjs'));
 const { applyDurationBudget, buildBriefing, buildCatchUpBriefing } = await import(join(dir, 'storypack.mjs'));
+writeFileSync(
+  join(dir, 'player.mjs'),
+  readFileSync(new URL('../../web/js/player.js', import.meta.url), 'utf8')
+    .replace("'./api.js'", "'./api.mjs'")
+    .replace("'./storypack.js'", "'./storypack.mjs'"),
+);
+const { Player } = await import(join(dir, 'player.mjs'));
 const { resolveSupabaseConfig } = await import(join(dir, 'config.mjs'));
 
 function makeMemoryStorage() {
@@ -203,4 +214,86 @@ test('index.html and styles.css wire accessible engagement controls with balance
   assert.equal(balance, 0, 'Unbalanced braces in styles.css');
   assert.match(css, /\.clean-deeper-body\s*\{[^}]*overflow-y:\s*auto/);
   assert.match(css, /\.clean-deeper-details\[open\]\s*\{[^}]*display:\s*flex/);
+});
+
+test('closing specials have null section, survive short preset when targeted, never loop back on Next, and expose share metadata', () => {
+  const voice = 'vatzy_reference+mina_reference';
+  const rows = [
+    { date: '2026-12-26', section: 'top', rank: 1, voice, title: 'Top 1', source: 'CBC', duration: 25, audio_path: 's/top-1-11111111.mp3' },
+    { date: '2026-12-26', section: 'top', rank: 2, voice, title: 'Top 2', source: 'CBC', duration: 25, audio_path: 's/top-2-22222222.mp3' },
+  ];
+  const pod = [
+    { hosts: voice, clip_key: 'podcast_ready', text: 'ok', duration: 0, audio_path: 'p/r.mp3' },
+    { hosts: voice, clip_key: 'pod_open_ca_1', text: 'open', duration: 10, audio_path: 'p/open.mp3' },
+    { hosts: voice, clip_key: 'pod_weekend_rewind_ca', text: '[Vatzy] Big week recap.', duration: 20, audio_path: 'p/rewind.mp3' },
+    { hosts: voice, clip_key: 'pod_closer_special', text: '[Mina] Wildcard closer detail.', duration: 14, audio_path: 'p/bonus.mp3' },
+    { hosts: voice, clip_key: 'pod_close_1', text: 'bye', duration: 8, audio_path: 'p/close.mp3' },
+  ];
+
+  const full = buildBriefing(rows, {}, { date: '2026-12-26', voice, mode: 'podcast', podcastClips: pod, edition: 'ca', lengthPreset: 'full', stings: false });
+  const rewindCh = full.chapters.find((c) => c.id === 'pod_weekend_rewind_ca');
+  const bonusCh = full.chapters.find((c) => c.id === 'pod_closer_special');
+  assert.ok(rewindCh && bonusCh);
+  assert.equal(rewindCh.section, null);
+  assert.equal(bonusCh.section, null);
+  assert.equal(rewindCh.audio_path, 'p/rewind.mp3');
+  assert.equal(bonusCh.audio_path, 'p/bonus.mp3');
+
+  // Targeted special still appears in 3-min short mode
+  const shortTargeted = buildBriefing(rows, {}, {
+    date: '2026-12-26', voice, mode: 'podcast', podcastClips: pod, edition: 'ca',
+    lengthPreset: 'short', stings: false, targetStory: 'pod_closer_special',
+  });
+  assert.ok(shortTargeted.chapters.some((c) => c.id === 'pod_closer_special'));
+
+  const audio = Object.assign(new EventTarget(), {
+    dataset: {}, src: '', currentTime: 0, duration: 20, paused: true, ended: false, readyState: 4,
+    volume: 1, muted: false, playbackRate: 1,
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; },
+    load() {},
+    removeAttribute() { this.src = ''; },
+  });
+  const player = new Player({ audio, preloader: audio, el: {} });
+  player.briefing = full;
+  player.chapters = full.chapters;
+  player.clips = full.clips;
+
+  const played = [];
+  player.playChapter = (id) => {
+    played.push(id);
+    const ch = player.chapters.find((c) => c.id === id);
+    const clipIdx = player.clips.findIndex((c) => c.id === id);
+    player.index = clipIdx;
+    audio.currentTime = 0;
+    assert.ok(ch);
+  };
+
+  // Start at last story ('top-2') -> Rewind -> Bonus -> Sign-off -> stays at Sign-off
+  player.playChapter('top-2');
+  player.nextChapter();
+  assert.equal(played.at(-1), 'pod_weekend_rewind_ca');
+  player.nextChapter();
+  assert.equal(played.at(-1), 'pod_closer_special');
+  player.nextChapter();
+  assert.equal(played.at(-1), 'pod_close_1');
+  const countAtClose = played.length;
+  player.nextChapter();
+  assert.equal(played.length, countAtClose, 'Next on Sign-off must not loop back');
+
+  // Prev walks cleanly backward: Sign-off -> Bonus -> Rewind -> top-2
+  player.prevChapter();
+  assert.equal(played.at(-1), 'pod_closer_special');
+  player.prevChapter();
+  assert.equal(played.at(-1), 'pod_weekend_rewind_ca');
+  player.prevChapter();
+  assert.equal(played.at(-1), 'top-2');
+
+  // Special share target exposes clean metadata
+  assert.equal(player.storyFor(bonusCh), null);
+  const shareMeta = player.shareTargetFor(bonusCh, null);
+  assert.equal(shareMeta.isSpecial, true);
+  assert.equal(shareMeta.clip_key, 'pod_closer_special');
+  assert.equal(shareMeta.section, 'bonus');
+  assert.equal(shareMeta.summary, 'Wildcard closer detail.');
 });

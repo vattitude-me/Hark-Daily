@@ -349,6 +349,14 @@ test('parseShareSlug and buildBriefing resolve short share links by hash and ran
   assert.deepEqual(parseShareSlug('ai-4-c80758f3'), { storyId: 'ai-4', section: 'ai', rank: 4, hash: 'c80758f3' });
   assert.deepEqual(parseShareSlug('tech_us-2-12ab34cd'), { storyId: 'tech_us-2', section: 'tech_us', rank: 2, hash: '12ab34cd' });
   assert.deepEqual(parseShareSlug('top-1'), { storyId: 'top-1', section: 'top', rank: 1, hash: null });
+  assert.deepEqual(parseShareSlug('pod_weekend_rewind_ca'), {
+    storyId: 'pod_weekend_rewind_ca', clipKey: 'pod_weekend_rewind_ca', isSpecial: true,
+    edition: 'ca', section: 'rewind', rank: null, hash: null,
+  });
+  assert.deepEqual(parseShareSlug('pod_closer_special'), {
+    storyId: 'pod_closer_special', clipKey: 'pod_closer_special', isSpecial: true,
+    edition: null, section: 'bonus', rank: null, hash: null,
+  });
 
   const shareRows = [
     { date: '2026-10-31', section: 'top', rank: 1, voice: 'v', title: 'Canadian Top Story 1', duration: 20, audio_path: 'stories/2026-10-31/top-1-v-ca111111.mp3' },
@@ -440,6 +448,51 @@ test('parseShareSlug and buildBriefing resolve short share links by hash and ran
   assert.ok(bodyHtml.includes('<meta name="twitter:card" content="summary_large_image">'));
   assert.ok(bodyHtml.includes('"image":"https://images.unsplash.com/photo-sample.jpg"'));
   assert.ok(bodyHtml.includes('[Matthew] Anthropic is expected to get a high junk rating.'));
+
+  // Special segments (/s/:date/pod_weekend_rewind_ca & pod_closer_special) resolve from podcast_clips
+  const origFetchSpecial = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/podcast_clips')) {
+      const isRewind = u.includes('pod_weekend_rewind_ca');
+      return {
+        ok: true,
+        json: async () => [{
+          date: '2026-12-26',
+          hosts: 'vatzy_reference+mina_reference',
+          clip_key: isRewind ? 'pod_weekend_rewind_ca' : 'pod_closer_special',
+          text: isRewind ? '[Vatzy] Looking back on Canada.' : '[Mina] One fun bonus fact.',
+          duration: isRewind ? 28 : 16,
+          audio_path: isRewind ? 'podcast/2026-12-26/rewind-ca.mp3' : 'podcast/2026-12-26/closer.mp3',
+        }],
+      };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+  let spStatus = 0;
+  let spHtml = '';
+  try {
+    await shareHandler(
+      { url: '/api/share?date=2026-12-26&slug=pod_weekend_rewind_ca', headers: { host: 'hark.vattitude.ca', 'x-forwarded-proto': 'https' } },
+      { setHeader: () => {}, status: (c) => { spStatus = c; return { send: (html) => { spHtml = html; } }; } },
+    );
+    assert.equal(spStatus, 200);
+    assert.ok(spHtml.includes('<meta property="og:title" content="Weekend Rewind · Canada Briefing">'));
+    assert.ok(spHtml.includes('"isSpecial":true'));
+    assert.ok(spHtml.includes('"notFound":false'));
+    assert.ok(spHtml.includes('"clipKey":"pod_weekend_rewind_ca"'));
+    assert.ok(spHtml.includes('"edition":"ca"'));
+
+    await shareHandler(
+      { url: '/api/share?date=2026-12-26&slug=pod_closer_special', headers: { host: 'hark.vattitude.ca', 'x-forwarded-proto': 'https' } },
+      { setHeader: () => {}, status: (c) => { spStatus = c; return { send: (html) => { spHtml = html; } }; } },
+    );
+    assert.equal(spStatus, 200);
+    assert.ok(spHtml.includes('<meta property="og:title" content="Bonus Segment · Vatzy &amp; Mina">'));
+    assert.ok(spHtml.includes('"clipKey":"pod_closer_special"'));
+  } finally {
+    globalThis.fetch = origFetchSpecial;
+  }
 
   // Test that buildBriefing preserves targetImage & targetScript for shared bonus stories
   const sharedBonusBrief = buildBriefing([], {}, {
@@ -802,6 +855,22 @@ test('parseDeepLinkUrl and buildStoryShareUrl handle cross-date and native deep 
   // 4. buildStoryShareUrl always preserves date
   const sUrl1 = buildStoryShareUrl({ id: 'top-1', key: '31fa57c9', date: '2026-11-03' });
   assert.equal(sUrl1, 'https://hark.vattitude.ca/s/2026-11-03/top-1-31fa57c9');
+
+  // 4b. Special segments round-trip cleanly without appending an 8-char hash
+  const spUrl1 = buildStoryShareUrl({ id: 'pod_weekend_rewind_ca', clip_key: 'pod_weekend_rewind_ca', isSpecial: true, date: '2026-12-26' });
+  assert.equal(spUrl1, 'https://hark.vattitude.ca/s/2026-12-26/pod_weekend_rewind_ca');
+  const spParsed1 = parseDeepLinkUrl(spUrl1);
+  assert.equal(spParsed1.isSpecial, true);
+  assert.equal(spParsed1.clipKey, 'pod_weekend_rewind_ca');
+  assert.equal(spParsed1.edition, 'ca');
+  assert.equal(spParsed1.date, '2026-12-26');
+
+  const spUrl2 = buildStoryShareUrl({ id: 'pod_closer_special', isSpecial: true, date: '2026-12-26' });
+  assert.equal(spUrl2, 'https://hark.vattitude.ca/s/2026-12-26/pod_closer_special');
+  const spParsed2 = parseDeepLinkUrl(spUrl2);
+  assert.equal(spParsed2.isSpecial, true);
+  assert.equal(spParsed2.clipKey, 'pod_closer_special');
+  assert.equal(spParsed2.edition, null);
 
   // 5. Cross-date guard: generic rank IDs like top-1 must NOT match across dates
   const todayBriefing = {
