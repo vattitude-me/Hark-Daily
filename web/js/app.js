@@ -4141,7 +4141,6 @@ function bindEvents() {
     state.activeTopicFilter = null;
     renderAllStoriesSheet();
   });
-  $('desktopEditionBtn')?.addEventListener('click', openMenuDrawer);
   $('desktopAccountBtn')?.addEventListener('click', () => {
     const hasAccount = Boolean(state.profile?.id || state.profile?.email);
     if (!hasAccount) {
