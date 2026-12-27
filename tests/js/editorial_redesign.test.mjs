@@ -16,7 +16,7 @@ test('Static HTML/JS/CSS field-mapping audit covers all referenced DOM IDs and n
     'appCanvas', 'ambientStoryBackdrop', 'cleanShell', 'cleanTopbar',
     'openMenuBtn', 'openAllStoriesBtn', 'openAllStoriesLabel',
     'cleanDesktopEditionPill', 'cleanDesktopEditionName', 'cleanDesktopEditionDate',
-    'desktopEditionBtn', 'desktopAccountBtn',
+    'desktopAccountBtn',
     'cleanDeckWrap', 'cleanCardStackBg', 'cleanCardStackBg2', 'cleanPlayerCard',
     'playerCoverWrap', 'playerCoverImg', 'playerCoverFallback', 'playerNowVoicingBadge', 'playerCoverBadgeText',
     'cleanCatBadge', 'cleanFormatBadge', 'cleanSourceTitle', 'cleanSourceLink', 'cleanSourceLinkName', 'cleanStoryCounter',
@@ -42,6 +42,7 @@ test('Static HTML/JS/CSS field-mapping audit covers all referenced DOM IDs and n
   assert.ok(html.includes('id="toggleStoriesSearchBtn"'));
   assert.ok(html.includes('id="allStoriesProgressFill"'));
   assert.ok(html.includes('id="cleanStoriesSearchWrap"'));
+  assert.ok(!html.includes('id="desktopEditionBtn"'), 'Redundant desktop Edition button must be removed');
   assert.ok(html.includes('id="clearTopicFilterBtn"'));
 
   // Balanced CSS braces + new Jump to a section selectors + legacy specificity overrides

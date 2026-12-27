@@ -225,7 +225,7 @@ test('editorial obsidian glass redesign tokens, controls, and 48-bar waveform ar
   for (const id of [
     'cleanLiveCaption', 'cleanLiveSpeaker', 'cleanLiveVoiceBars',
     'cleanDeeperSection', 'cleanDeeperToggleLabel', 'cleanDeeperCloseBtn',
-    'cleanDesktopEditionPill', 'desktopEditionBtn', 'desktopAccountBtn',
+    'cleanDesktopEditionPill', 'desktopAccountBtn',
     'cleanLengthCycleBtn', 'clearTopicFilterBtn',
   ]) {
     assert.ok(html.includes(`id="${id}"`), `Missing #${id} in index.html`);
