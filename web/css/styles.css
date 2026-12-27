@@ -5719,6 +5719,34 @@ body.playing .clean-play-circle .clean-pause-icon {
   color: rgba(255, 255, 255, 0.65);
   margin-top: 2px;
 }
+.clean-story-row-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.clean-story-row-wrap > .clean-story-item {
+  flex: 1;
+  min-width: 0;
+}
+.clean-story-share-btn {
+  flex: 0 0 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #FCD34D;
+  cursor: pointer;
+}
+.clean-story-share-btn:hover {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.clean-story-share-btn:focus-visible {
+  outline: 2px solid #F59E0B;
+  outline-offset: 2px;
+}
 
 /* Aux Sheet for Sources & Settings Views */
 .clean-aux-sheet {

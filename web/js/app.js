@@ -6,7 +6,7 @@ import { WelcomeSheet, DeleteAccountSheet, enablePush, installMode, isIOS, isIns
 import { SourcesPage } from './pages/sources.js';
 import { SettingsPage } from './pages/settings.js';
 import { AdminPage } from './pages/admin.js';
-import { buildBriefing as buildPackBriefing, buildCatchUpBriefing, formatGeneratedPeriod, READY_KEY, storyKey, titlesMatch } from './storypack.js';
+import { buildBriefing as buildPackBriefing, buildCatchUpBriefing, formatGeneratedPeriod, isSpecialSegmentId, READY_KEY, storyKey, titlesMatch } from './storypack.js';
 export { formatGeneratedPeriod };
 import { applyPhotoMode } from './design.js';
 import {
@@ -1142,6 +1142,12 @@ function reportRow(story) {
 
 /* ------------------------------------------------------------- story sharing */
 export function buildStoryShareUrl(story, date, origin = window.location.origin) {
+  if (story?.isSpecial || isSpecialSegmentId(story?.clip_key || story?.id)) {
+    const clipSlug = String(story.clip_key || story.id).toLowerCase();
+    const effectiveDate = date || story?.date || state.briefing?.date || getLocalDateInfo().todayStr;
+    if (effectiveDate) return `${origin}/s/${effectiveDate}/${clipSlug}`;
+    return `${origin}/?story=${encodeURIComponent(clipSlug)}`;
+  }
   const hash = storyKey(story) || '';
   const baseId = story?.id || 'story';
   const slug = hash ? (baseId.endsWith(`-${hash}`) ? baseId : `${baseId}-${hash}`) : baseId;
@@ -1207,7 +1213,12 @@ function showShareSheet(story, shareUrl, shareData) {
   if (titleEl) titleEl.textContent = story.headline;
 
   const summaryEl = $('sharePreviewSummary');
-  if (summaryEl) summaryEl.textContent = story.summary || '';
+  if (summaryEl) {
+    summaryEl.textContent = String(story.summary || '')
+      .replace(/\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
   const inputEl = $('shareLinkInput');
   if (inputEl) inputEl.value = shareUrl;
@@ -1322,6 +1333,24 @@ export function parseDeepLinkUrl(urlStr) {
     if (sMatch) {
       const [, pathDate, rawSlug] = sMatch;
       const decodedSlug = decodeURIComponent(rawSlug);
+      if (isSpecialSegmentId(decodedSlug)) {
+        const lower = decodedSlug.toLowerCase();
+        const edMatch = lower.match(/^pod_weekend_rewind_(ca|us|in)$/);
+        return {
+          story: lower,
+          clipKey: lower,
+          isSpecial: true,
+          edition: edMatch ? edMatch[1] : null,
+          title: null,
+          audio: null,
+          dur: 25,
+          source: 'Vatzy & Mina',
+          date: pathDate,
+          hash: null,
+          image: null,
+          script: null,
+        };
+      }
       if (/^[0-9a-f]{8}$/i.test(decodedSlug)) {
         const key = decodedSlug.toLowerCase();
         return {
@@ -1359,8 +1388,14 @@ export function parseDeepLinkUrl(urlStr) {
     const script = u.searchParams.get('script');
     const hashMatch = (audio || story || '').match(/(?:-|^)([0-9a-f]{8})(?:\.mp3)?$/i);
     if (story || date || title || audio) {
+      const lowerStory = story ? story.toLowerCase() : null;
+      const isSp = isSpecialSegmentId(lowerStory);
+      const edMatch = isSp ? lowerStory.match(/^pod_weekend_rewind_(ca|us|in)$/) : null;
       return {
-        story,
+        story: isSp ? lowerStory : story,
+        clipKey: isSp ? lowerStory : null,
+        isSpecial: isSp,
+        edition: edMatch ? edMatch[1] : null,
         title,
         audio,
         dur,
@@ -1418,6 +1453,9 @@ function getTargetStoryInfo() {
     return {
       notFound: Boolean(s.notFound),
       expired: Boolean(s.expired),
+      isSpecial: Boolean(s.isSpecial || isSpecialSegmentId(s.clipKey || s.story)),
+      clipKey: s.clipKey || (isSpecialSegmentId(s.story) ? String(s.story).toLowerCase() : null),
+      edition: s.edition || null,
       story: s.story || hash || null,
       title: s.title || null,
       audio: s.audio || null,
@@ -1554,6 +1592,52 @@ export async function handleStoryDeepLink(storyInfo) {
     const isGenericRank = /^[a-z_]+-\d+$/i.test(storyId);
     if (!isGenericRank || !targetDate || state.briefing.date === targetDate) {
       story = state.briefing.stories.find((s) => s.id === storyId || s.key === storyId);
+    }
+  }
+
+  if (!story && (info.isSpecial || isSpecialSegmentId(storyId) || isSpecialSegmentId(info.clipKey))) {
+    const spKey = String(info.clipKey || storyId).toLowerCase();
+    const ch = (player.chapters || []).find((c) => c.id === spKey)
+      || (state.briefing?.chapters || []).find((c) => c.id === spKey);
+    if (ch) {
+      const spDur = Math.max(1, Math.round((ch.end || 0) - (ch.start || 0)) || 20);
+      const spTitle = ch.title || (spKey.startsWith('pod_weekend_rewind') ? 'Weekend Rewind · Vatzy & Mina' : 'Bonus Segment · Vatzy & Mina');
+      document.title = `${spTitle} — Hark Daily`;
+      player.seekTo(ch.start || 0);
+      player.current = ch.id;
+      player.updateMediaSession(ch, null);
+      player.tick();
+      player.dispatchEvent(new CustomEvent('chapter', { detail: ch }));
+      const banner = $('sharedStoryBanner');
+      if (banner) {
+        const hl = $('sharedStoryHeadline');
+        if (hl) hl.textContent = spTitle;
+        const sub = $('sharedStorySubtitle');
+        if (sub) sub.textContent = `Vatzy & Mina · ~${spDur}s audio · No account required`;
+        const playBtn = $('sharedStoryPlayBtn');
+        if (playBtn) {
+          playBtn.onclick = () => {
+            player.playChapter(ch.id);
+            banner.classList.add('hidden');
+          };
+        }
+        const browseBtn = $('sharedStoryBrowseBtn');
+        if (browseBtn) {
+          browseBtn.onclick = () => { banner.classList.add('hidden'); };
+        }
+        $('sharedStoryCloseBtn')?.addEventListener('click', () => { banner.classList.add('hidden'); });
+        banner.classList.remove('hidden');
+      }
+      state.targetStoryConsumed = true;
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        try {
+          const isDeepLinkUrl = window.location.pathname.startsWith('/s/')
+            || window.location.search.includes('story=')
+            || window.location.search.includes('date=');
+          if (isDeepLinkUrl) window.history.replaceState(null, '', '/');
+        } catch {}
+      }
+      return;
     }
   }
 
@@ -1921,7 +2005,8 @@ function resolvePackVoice(rows, podcastClips, settings, targetInfo) {
 async function loadStoryPack(day) {
   const today = new Date().toLocaleDateString('en-CA');
   const targetDay = day || today;
-  const targetEd = state.edition || 'ca';
+  const targetInfo = getTargetStoryInfo();
+  const targetEd = targetInfo.edition || state.edition || 'ca';
   try {
     // Try single-GET per-edition CDN manifest in parallel with user settings first.
     const settingsPromise = api.settings();
@@ -1968,7 +2053,6 @@ async function loadStoryPack(day) {
       return rList.some((r) => r.section === 'top' || (r.section && !r.section.endsWith('_us') && !r.section.endsWith('_in')));
     };
 
-    const targetInfo = getTargetStoryInfo();
     const sharedRowsFromTargetDay = targetInfo.hash
       ? (rows || []).filter((r) => storyKey(r) === targetInfo.hash)
       : [];
@@ -2008,7 +2092,7 @@ async function loadStoryPack(day) {
       targetHash: targetInfo.hash,
       targetImage: targetInfo.image,
       targetScript: targetInfo.script,
-      edition: state.edition,
+      edition: targetEd,
       lengthPreset: state.lengthPreset || 'full',
       stings: true,
       dailyPoll,
@@ -2769,7 +2853,7 @@ function renderAllStoriesSheet() {
   // Populate searchable stories list
   const list = $('cleanStoriesList');
   if (list) {
-    list.replaceChildren(...b.stories.map((story, i) => {
+    const storyItems = b.stories.map((story, i) => {
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'clean-story-item';
@@ -2792,7 +2876,43 @@ function renderAllStoriesSheet() {
         $('allStoriesSheet')?.classList.add('hidden');
       });
       return item;
-    }));
+    });
+    const specialChapters = (b.chapters || []).filter((c) => isSpecialSegmentId(c.id));
+    const specialItems = specialChapters.map((ch) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'clean-story-row-wrap';
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'clean-story-item';
+      item.dataset.storyId = ch.id;
+      if (player.current === ch.id) item.classList.add('current');
+      const isRewind = ch.id.startsWith('pod_weekend_rewind');
+      const dur = Math.max(1, Math.round((ch.end || 0) - (ch.start || 0)));
+      item.innerHTML = `
+        <span class="clean-cat-pill" style="font-size:10px;padding:2px 6px;">${isRewind ? 'REWIND' : 'BONUS'}</span>
+        <div class="clean-story-item-text">
+          <div class="clean-story-item-title">${escapeHtml(ch.title || (isRewind ? 'Weekend Rewind' : 'Bonus Segment'))}</div>
+          <div class="clean-story-item-sub">Vatzy &amp; Mina · ${escapeHtml(fmtTime(dur))}</div>
+        </div>
+      `;
+      item.addEventListener('click', () => {
+        player.playChapter(ch.id);
+        $('allStoriesSheet')?.classList.add('hidden');
+      });
+      const shareBtn = document.createElement('button');
+      shareBtn.type = 'button';
+      shareBtn.className = 'clean-story-share-btn';
+      shareBtn.setAttribute('aria-label', `Share ${ch.title || (isRewind ? 'Weekend Rewind' : 'Bonus Segment')}`);
+      shareBtn.title = isRewind ? 'Share Weekend Rewind' : 'Share Bonus Segment';
+      shareBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 12v7h14v-7"/></svg>';
+      shareBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openShareModal(player.shareTargetFor(ch, null));
+      });
+      wrap.append(item, shareBtn);
+      return wrap;
+    });
+    list.replaceChildren(...storyItems, ...specialItems);
   }
 }
 
@@ -4221,10 +4341,10 @@ async function start() {
     const curEd = state.edition || 'ca';
     const cached = store.get(`last-briefing-${curEd}`, null) || store.get('last-briefing', null);
     const canUseCache = cached && (!(targetInfo.date || urlParams.get('date')) || cached.date === targetDate)
-      && (cached.edition === curEd)
+      && (cached.edition === (targetInfo.edition || curEd))
       && (!targetInfo.hash || cached.stories?.some((s) => (s.key && s.key === targetInfo.hash) || storyKey(s) === targetInfo.hash))
       && (!targetInfo.title || cached.stories?.some((s) => titlesMatch(s.headline, targetInfo.title)))
-      && (!targetInfo.story || cached.stories?.some((s) => s.id === targetInfo.story || s.key === targetInfo.story));
+      && (!targetInfo.story || cached.stories?.some((s) => s.id === targetInfo.story || s.key === targetInfo.story) || cached.chapters?.some((c) => c.id === targetInfo.story));
     if (canUseCache && (cached.stories?.length || cached.clips?.length)) {
       state.briefing = cached;
       state.briefingLoading = false;

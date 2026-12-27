@@ -6,7 +6,7 @@
 //   * a playlist of shared daily clips (briefing.clips[]) — the single-source pack,
 //     played back to back with the next clip pre-buffered so the joins are seamless.
 import { fmtTime, h, store } from './api.js';
-import { banterTitle, formatGeneratedPeriod, noteTitle, parseDialogueTurns } from './storypack.js';
+import { banterTitle, formatGeneratedPeriod, isSpecialSegmentId, noteTitle, parseDialogueTurns } from './storypack.js';
 import { isOffline, isSlow, noteSlow, noteStall, say } from './network.js';
 
 export function splitSentences(text) {
@@ -1347,11 +1347,55 @@ export class Player extends EventTarget {
     }
   }
 
+  isClosingChapter(ch) {
+    if (!ch || ch.kind === 'story') return false;
+    if (isSpecialSegmentId(ch.id) || (typeof ch.id === 'string' && (ch.id.startsWith('pod_close') || ch.id === 'outro'))) {
+      return true;
+    }
+    const stories = this.briefing?.stories;
+    if (stories?.length && typeof ch.start === 'number') {
+      const lastEnd = stories[stories.length - 1].end || 0;
+      if (lastEnd > 0 && ch.start >= lastEnd - 0.1) return true;
+    }
+    return false;
+  }
+
+  shareTargetFor(ch, story) {
+    if (ch && isSpecialSegmentId(ch.id)) {
+      const isRewind = ch.id.startsWith('pod_weekend_rewind');
+      const cleanText = String(ch.text || '')
+        .replace(/\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return {
+        id: ch.id,
+        clip_key: ch.id,
+        isSpecial: true,
+        headline: ch.title || banterTitle(ch.id, null, { edition: this.briefing?.edition || 'ca' }),
+        summary: cleanText.length > 220 ? `${cleanText.slice(0, 217).replace(/\s+\S*$/, '')}...` : cleanText,
+        script: ch.text || '',
+        source: isRewind ? 'Weekend Rewind · Vatzy & Mina' : 'Bonus Segment · Vatzy & Mina',
+        section: isRewind ? 'rewind' : 'bonus',
+        date: this.briefing?.date || null,
+        edition: this.briefing?.edition || 'ca',
+        start: ch.start,
+        end: ch.end,
+        duration: Math.max(1, Math.round((ch.end || 0) - (ch.start || 0))),
+        audio_path: ch.audio_path || null,
+      };
+    }
+    return story || this.briefing?.stories?.[0] || null;
+  }
+
   storyFor(chapter) {
     if (!chapter || !this.briefing?.stories?.length) return null;
     const stories = this.briefing.stories;
     const direct = stories.find((s) => s.id === chapter.id);
     if (direct) return direct;
+
+    // Special closing segments (Weekend Rewind / Bonus Segment) stand on their own
+    // and must never map back to top Story #1.
+    if (isSpecialSegmentId(chapter.id)) return null;
 
     // If chapter has an explicit section (e.g. section bridge banter 'pod_bridge_entertainment'),
     // associate it with the first story of that section
@@ -1548,10 +1592,15 @@ export class Player extends EventTarget {
   }
 
   nextChapter() {
+    const ch = this.currentChapter();
+    if (ch && this.isClosingChapter(ch)) {
+      const i = this.chapters.indexOf(ch);
+      if (i >= 0 && i < this.chapters.length - 1) this.playChapter(this.chapters[i + 1].id);
+      return;
+    }
     const story = this.currentStory();
     const b = this.briefing;
     if (story && b?.stories?.length) {
-      const ch = this.currentChapter();
       if (ch && ch.kind === 'story' && this.position - ch.start < 8) {
         if (typeof window !== 'undefined') window.onManualSkipStory?.(story);
       }
@@ -1562,7 +1611,6 @@ export class Player extends EventTarget {
         return;
       }
     }
-    const ch = this.currentChapter();
     const i = this.chapters.indexOf(ch);
     if (i >= 0 && i < this.chapters.length - 1) this.playChapter(this.chapters[i + 1].id);
   }
@@ -1571,6 +1619,12 @@ export class Player extends EventTarget {
     const ch = this.currentChapter();
     if (ch && this.position - ch.start > 3) {
       this.playChapter(ch.id);
+      return;
+    }
+    if (ch && this.isClosingChapter(ch)) {
+      const i = this.chapters.indexOf(ch);
+      if (i > 0) this.playChapter(this.chapters[i - 1].id);
+      else this.seekTo(0);
       return;
     }
     const story = this.currentStory();
@@ -1709,9 +1763,15 @@ export class Player extends EventTarget {
       const story = this.currentStory();
       const b = this.briefing;
       const ch = this.currentChapter();
+      const chIdx = this.chapters.indexOf(ch);
       const storyIdx = (story && b?.stories) ? b.stories.indexOf(story) : -1;
-      const canGoNext = storyIdx >= 0 ? storyIdx < b.stories.length - 1 : Boolean(this.chapters.indexOf(ch) < this.chapters.length - 1);
-      const canGoPrev = storyIdx > 0 || (story && this.position - (story.start || 0) > 3) || (ch && this.position - ch.start > 3);
+      const isClosing = Boolean(ch && this.isClosingChapter(ch));
+      const canGoNext = isClosing
+        ? (chIdx >= 0 && chIdx < this.chapters.length - 1)
+        : ((storyIdx >= 0 && storyIdx < b.stories.length - 1) || (chIdx >= 0 && chIdx < this.chapters.length - 1));
+      const canGoPrev = isClosing
+        ? (chIdx > 0 || this.position - ch.start > 3)
+        : (storyIdx > 0 || (story && this.position - (story.start || 0) > 3) || (ch && this.position - ch.start > 3));
 
       // Rubberband resistance if boundary reached
       let effectiveDeltaX = deltaX;
@@ -1766,9 +1826,15 @@ export class Player extends EventTarget {
       const story = this.currentStory();
       const b = this.briefing;
       const ch = this.currentChapter();
+      const chIdx = this.chapters.indexOf(ch);
       const storyIdx = (story && b?.stories) ? b.stories.indexOf(story) : -1;
-      const canGoNext = storyIdx >= 0 ? storyIdx < b.stories.length - 1 : Boolean(this.chapters.indexOf(ch) < this.chapters.length - 1);
-      const canGoPrev = storyIdx > 0 || (story && this.position - (story.start || 0) > 3) || (ch && this.position - ch.start > 3);
+      const isClosing = Boolean(ch && this.isClosingChapter(ch));
+      const canGoNext = isClosing
+        ? (chIdx >= 0 && chIdx < this.chapters.length - 1)
+        : ((storyIdx >= 0 && storyIdx < b.stories.length - 1) || (chIdx >= 0 && chIdx < this.chapters.length - 1));
+      const canGoPrev = isClosing
+        ? (chIdx > 0 || this.position - ch.start > 3)
+        : (storyIdx > 0 || (story && this.position - (story.start || 0) > 3) || (ch && this.position - ch.start > 3));
 
       if (currentDeltaX < -20 && passedThreshold && canGoNext) {
         // Swiped Left -> Animate front card OUT to left, rear card IN to center
@@ -1939,6 +2005,8 @@ export class Player extends EventTarget {
         ch.id.startsWith('pod_bridge') ||
         ch.id.startsWith('greeting') ||
         ch.id.startsWith('pod_close') ||
+        ch.id.startsWith('pod_weekend_rewind') ||
+        ch.id === 'pod_closer_special' ||
         ch.id === 'outro'
       )) || ch.kind === 'note'
     ));
@@ -2036,13 +2104,14 @@ export class Player extends EventTarget {
         heroArticle.classList.add('hidden');
       }
     }
+    const shareTarget = this.shareTargetFor(ch, story);
     const heroShare = document.getElementById('heroShare');
     if (heroShare) {
-      if (story) {
+      if (shareTarget) {
         heroShare.classList.remove('hidden');
         heroShare.onclick = (e) => {
           e.stopPropagation();
-          window.openShareModal?.(story);
+          window.openShareModal?.(shareTarget);
         };
       } else {
         heroShare.classList.add('hidden');
@@ -2395,17 +2464,28 @@ export class Player extends EventTarget {
     }
     const cleanCounter = document.getElementById('cleanStoryCounter');
     if (cleanCounter) {
+      const chIdx = this.chapters.indexOf(ch);
+      const isClosing = Boolean(ch && this.isClosingChapter(ch));
       const idx = story ? b.stories.indexOf(story) + 1 : 1;
-      cleanCounter.textContent = `${idx} / ${b.stories?.length || 1}`;
+      const currentStoryIdx = story ? b.stories.indexOf(story) : -1;
+      const nextStory = (!isClosing && currentStoryIdx >= 0) ? b.stories?.[currentStoryIdx + 1] : null;
+      const nextCh = chIdx >= 0 ? this.chapters[chIdx + 1] : null;
       const deckWrap = document.getElementById('cleanDeckWrap');
-      if (deckWrap) {
-        const isLast = idx >= (b.stories?.length || 1);
-        deckWrap.classList.toggle('is-last-card', Boolean(isLast));
+
+      if (isClosing) {
+        cleanCounter.textContent = ch.id?.startsWith('pod_weekend_rewind')
+          ? 'Rewind'
+          : (ch.id === 'pod_closer_special' ? 'Bonus' : 'Sign-off');
+        if (deckWrap) deckWrap.classList.toggle('is-last-card', !nextCh);
+      } else {
+        cleanCounter.textContent = `${idx} / ${b.stories?.length || 1}`;
+        if (deckWrap) {
+          const isLast = !nextStory && !nextCh;
+          deckWrap.classList.toggle('is-last-card', Boolean(isLast));
+        }
       }
 
-      // Populate Peeking Rear Card Preview (Up Next Story)
-      const currentStoryIdx = story ? b.stories.indexOf(story) : 0;
-      const nextStory = b.stories?.[currentStoryIdx + 1];
+      // Populate Peeking Rear Card Preview (Up Next Story or Closing Special)
       if (nextStory) {
         const rearCoverImg = document.getElementById('rearCoverImg');
         if (rearCoverImg) {
@@ -2445,6 +2525,33 @@ export class Player extends EventTarget {
         if (rearSnippet) {
           rearSnippet.textContent = nextStory.summary || nextStory.content?.slice(0, 120) || 'Up next on Hark Daily…';
         }
+      } else if (nextCh) {
+        const rearCoverImg = document.getElementById('rearCoverImg');
+        if (rearCoverImg) {
+          const fallback = getDefaultCover('top');
+          if (rearCoverImg.dataset.src !== fallback) {
+            rearCoverImg.dataset.src = fallback;
+            rearCoverImg.src = fallback;
+          }
+        }
+        const isNextRewind = nextCh.id?.startsWith('pod_weekend_rewind');
+        const isNextBonus = nextCh.id === 'pod_closer_special';
+        const rearCat = document.getElementById('rearCatBadge');
+        if (rearCat) rearCat.textContent = isNextRewind ? 'REWIND' : (isNextBonus ? 'BONUS' : 'SIGN-OFF');
+        const rearSrc = document.getElementById('rearSourceTitle');
+        if (rearSrc) rearSrc.textContent = 'Hark Daily';
+        const rearCounter = document.getElementById('rearStoryCounter');
+        if (rearCounter) rearCounter.textContent = isNextRewind ? 'Rewind' : (isNextBonus ? 'Bonus' : 'Sign-off');
+        const rearHeadline = document.getElementById('rearStoryHeadline');
+        if (rearHeadline) rearHeadline.textContent = nextCh.title || 'Up next on Hark Daily';
+        const rearSnippet = document.getElementById('rearSnippet');
+        if (rearSnippet) {
+          const cleanNext = String(nextCh.text || '')
+            .replace(/\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          rearSnippet.textContent = cleanNext ? cleanNext.slice(0, 120) : 'Up next on Hark Daily…';
+        }
       }
     }
     const cleanHeadline = document.getElementById('cleanStoryHeadline');
@@ -2464,10 +2571,10 @@ export class Player extends EventTarget {
     }
 
     const cleanShare = document.getElementById('cleanShareBtn');
-    if (cleanShare && (story || b.stories?.[0])) {
+    if (cleanShare && shareTarget) {
       cleanShare.onclick = (e) => {
         e.stopPropagation();
-        window.openShareModal?.(story || b.stories[0]);
+        window.openShareModal?.(shareTarget);
       };
     }
 
