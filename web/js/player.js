@@ -1656,7 +1656,7 @@ export class Player extends EventTarget {
   setupCleanWaveform() {
     const barsWrap = document.getElementById('cleanWaveBars');
     if (!barsWrap) return;
-    const heights = [12, 20, 28, 16, 32, 24, 36, 18, 30, 36, 22, 32, 14, 34, 26, 36, 20, 28, 16, 32, 24, 36, 12, 30, 22, 34, 18, 36, 26, 14, 32, 20, 36, 28, 16, 32, 24, 18, 30, 22];
+    const heights = [8, 13, 18, 11, 21, 15, 24, 12, 19, 23, 14, 21, 9, 22, 17, 24, 13, 18, 11, 21, 15, 24, 8, 19, 14, 22, 12, 24, 17, 10, 21, 13, 24, 18, 11, 21, 15, 12, 19, 14, 17, 22, 11, 16, 20, 13, 15, 9];
     barsWrap.replaceChildren(...heights.map((h, i) => {
       const s = document.createElement('span');
       s.className = 'clean-wave-bar';
@@ -1699,7 +1699,7 @@ export class Player extends EventTarget {
     const deckWrap = document.getElementById('cleanDeckWrap');
     if (!card) return;
 
-    const BASE_FRONT_X = -8;
+    const BASE_FRONT_X = 0;
     const BASE_REAR_X = 10;
     const BASE_REAR_SCALE = 0.95;
     const BASE_REAR_OPACITY = 0.70;
@@ -1718,8 +1718,8 @@ export class Player extends EventTarget {
     const getBaseFrontX = () => (deckWrap?.classList.contains('is-last-card') ? 0 : BASE_FRONT_X);
 
     const onPointerDown = (e) => {
-      // Do not initiate card swipe if clicking buttons, links, scrubber, or interactive controls
-      if (e.target.closest('.clean-card-bottom-dock, .clean-cover-actions, .clean-source-link, button, a, [role="slider"], input, select, textarea')) {
+      // Do not initiate card swipe if clicking buttons, links, scrubber, caption strip, or expanded sheet
+      if (e.target.closest('.clean-card-bottom-dock, .clean-cover-actions, .clean-source-link, .clean-deeper-summary, .clean-deeper-body, button, a, [role="slider"], input, select, textarea')) {
         return;
       }
       isTracking = true;
@@ -2060,14 +2060,18 @@ export class Player extends EventTarget {
     const cleanDur = document.getElementById('cleanDurTime');
     if (cleanDur) cleanDur.textContent = `-${fmtTime(Math.max(0, dur - t))}`;
 
-    // Update 40 acoustic waveform bars
+    // Update 48 acoustic waveform bars with glowing active head
     const cleanWaveBars = document.querySelectorAll('#cleanWaveBars .clean-wave-bar');
     if (cleanWaveBars.length) {
       const activeCount = Math.round(frac * cleanWaveBars.length);
+      const headIdx = Math.min(cleanWaveBars.length - 1, Math.floor(frac * cleanWaveBars.length));
       cleanWaveBars.forEach((bar, idx) => {
         bar.classList.toggle('active', idx < activeCount);
+        bar.classList.toggle('head', activeCount > 0 && idx === headIdx);
       });
     }
+    const storiesProg = document.getElementById('allStoriesProgressFill');
+    if (storiesProg) storiesProg.style.width = `${(frac * 100).toFixed(1)}%`;
 
     // Hero state + title + cover.
     const ch = this.currentChapter(t);
@@ -2175,6 +2179,7 @@ export class Player extends EventTarget {
     }
 
     let activeSpeaker = null;
+    let activeLineText = '';
     if (transBox && transText && transBody) {
       const text = isIntroOrBanter
         ? (ch?.text || ch?.title || '')
@@ -2295,6 +2300,9 @@ export class Player extends EventTarget {
 
         if (dialogueTurns && dialogueTurns[activeIdx]) {
           activeSpeaker = dialogueTurns[activeIdx].speaker;
+          activeLineText = dialogueTurns[activeIdx].text || '';
+        } else if (transText._storyData?.sentences?.[activeIdx]) {
+          activeLineText = transText._storyData.sentences[activeIdx] || '';
         }
 
         spans.forEach((sp, idx) => {
@@ -2404,6 +2412,35 @@ export class Player extends EventTarget {
       }
     }
 
+    // Sync compact 2-line live caption strip & expanded sheet source title
+    const liveSpeakerEl = document.getElementById('cleanLiveSpeaker');
+    const liveBarsEl = document.getElementById('cleanLiveVoiceBars');
+    const liveCaptionEl = document.getElementById('cleanLiveCaption');
+    const deeperSourceEl = document.getElementById('cleanDeeperSource');
+    const resolvedSpeaker = activeSpeaker || (isIntroOrBanter ? 'Vatzy & Mina' : 'Hark Daily');
+    const isMina = /mina/i.test(resolvedSpeaker);
+    if (liveSpeakerEl) {
+      liveSpeakerEl.textContent = resolvedSpeaker;
+      liveSpeakerEl.classList.toggle('is-mina', isMina);
+    }
+    if (liveBarsEl) {
+      liveBarsEl.classList.toggle('is-mina', isMina);
+    }
+    if (liveCaptionEl) {
+      const fallbackCaption = isIntroOrBanter
+        ? String(ch?.text || story?.summary || story?.headline || 'Tap play to listen and read along.')
+        : String(story?.summary || ch?.text || story?.headline || 'Tap play to listen and read along.');
+      const cleanCaption = (activeLineText || fallbackCaption)
+        .replace(/\[[A-Za-z][A-Za-z0-9 &._-]{1,24}\]\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      liveCaptionEl.textContent = cleanCaption || 'Tap play to listen and read along.';
+    }
+    if (deeperSourceEl) {
+      const srcRaw = (!isIntroOrBanter && (story?.source || b.stories?.[0]?.source)) || '';
+      deeperSourceEl.textContent = srcRaw ? srcRaw.split('·')[0].trim() : 'Hark Daily';
+    }
+
     // Clean Player Story Metadata & Actions
     const cleanCat = document.getElementById('cleanCatBadge');
     if (cleanCat) {
@@ -2478,7 +2515,7 @@ export class Player extends EventTarget {
           : (ch.id === 'pod_closer_special' ? 'Bonus' : 'Sign-off');
         if (deckWrap) deckWrap.classList.toggle('is-last-card', !nextCh);
       } else {
-        cleanCounter.textContent = `${idx} / ${b.stories?.length || 1}`;
+        cleanCounter.textContent = `${idx}/${b.stories?.length || 1}`;
         if (deckWrap) {
           const isLast = !nextStory && !nextCh;
           deckWrap.classList.toggle('is-last-card', Boolean(isLast));
@@ -2597,7 +2634,8 @@ export class Player extends EventTarget {
         if (safeUrl) {
           cleanSourceLink.href = safeUrl;
           const srcName = sTarget?.source ? sTarget.source.split('·')[0].trim() : 'original source';
-          if (cleanSourceLinkName) cleanSourceLinkName.textContent = `Read on ${srcName}`;
+          if (cleanSourceLinkName) cleanSourceLinkName.textContent = 'Read';
+          cleanSourceLink.setAttribute?.('aria-label', `Read original story on ${srcName}`);
           cleanSourceLink.classList.remove('hidden');
         } else {
           cleanSourceLink.classList.add('hidden');

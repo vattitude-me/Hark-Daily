@@ -1,6 +1,6 @@
 import { api, fmtTime, h, icon, isAdmin, recordError, sb, store, timeAgo, toast, VOICES, voiceFor, voiceName, SECTIONS, DEFAULT_VOICE_ID, EDITIONS, defaultEdition, detectEditionFromIp } from './api.js';
 import { initNetwork, isOffline, isSlow, noteOk, noteSlow, timeoutFor } from './network.js';
-import { Player, posKeyFor, safeExternalUrl } from './player.js';
+import { getDefaultCover, Player, posKeyFor, safeExternalUrl } from './player.js';
 import { Landing } from './landing.js';
 import { WelcomeSheet, DeleteAccountSheet, enablePush, installMode, isIOS, isInstalled, onInstallChange, promptInstall, pushSupported, requestNotificationPermission, wireSheet } from './sheets.js';
 import { SourcesPage } from './pages/sources.js';
@@ -71,6 +71,7 @@ const state = {
   packContext: null,
   pollResultsCache: {},
   allStoriesTab: 'today',
+  activeTopicFilter: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -788,6 +789,7 @@ export async function setEdition(edition) {
   }
 
   state.edition = edition;
+  state.activeTopicFilter = null;
   store.set('edition', edition);
   syncNativeAlertsConfig(edition);
   syncEditionPicker();
@@ -1014,6 +1016,7 @@ async function selectDate(date) {
     clearDeepLink();
     const { todayStr, yesterdayStr, todaySub, yesterdaySub } = getLocalDateInfo();
     state.selectedDate = date === todayStr ? null : date;
+    state.activeTopicFilter = null;
     let pack = await loadStoryPack(date);
     if (!pack && date === yesterdayStr && state.archiveDates?.length) {
       const fallbackPrev = state.archiveDates.find((d) => d < todayStr);
@@ -2165,6 +2168,9 @@ function displayBriefing() {
   renderDateChips();
   renderSections();
   renderAllStoriesSheet();
+  renderSavedStoriesList();
+  renderSkipHint();
+  syncDesktopTopbar();
   updateMenuDrawer();
   const storyInfo = getTargetStoryInfo();
   if (storyInfo.story || storyInfo.title || storyInfo.audio || storyInfo.hash || storyInfo.notFound || state.targetDateExpired) {
@@ -2662,6 +2668,7 @@ function updateMenuDrawer() {
       drawerAccountLabel.textContent = 'Account';
     }
   }
+  syncDesktopTopbar();
 
   if (accountVal) {
     accountVal.textContent = hasAccount ? 'Signed in' : 'Sign in';
@@ -2785,6 +2792,85 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function syncDesktopTopbar() {
+  const nameEl = $('cleanDesktopEditionName');
+  const dateEl = $('cleanDesktopEditionDate');
+  const accountBtn = $('desktopAccountBtn');
+  if (nameEl) {
+    const label = EDITION_SHORT_LABELS[state.edition] || EDITIONS[state.edition]?.name || 'Canada';
+    nameEl.textContent = `${label} Edition`;
+  }
+  if (dateEl) {
+    const { todayStr, yesterdayStr } = getLocalDateInfo();
+    const activeDate = state.selectedDate || state.briefing?.date || todayStr;
+    dateEl.textContent = activeDate === todayStr ? 'Today' : (activeDate === yesterdayStr ? 'Yesterday' : activeDate);
+  }
+  if (accountBtn) {
+    const hasAccount = Boolean(state.profile?.id || state.profile?.email);
+    accountBtn.classList.toggle('signed-in', hasAccount);
+  }
+}
+
+function fmtStoryDur(sec) {
+  const n = Math.max(1, Math.round(Number(sec) || 20));
+  return n < 60 ? `${n}s` : fmtTime(n);
+}
+
+function getSectionPillIcon(key) {
+  const norm = String(key || '').replace(/_(us|in|ca)$/, '');
+  switch (norm) {
+    case 'top':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+    case 'markets':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>';
+    case 'ai':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 3v3M20.5 4.5h-3"/></svg>';
+    case 'tech':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>';
+    case 'politics':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16M2 9l10-7 10 7H2zm4 3v7m4-7v7m4-7v7m4-7v7"/></svg>';
+    case 'entertainment':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="2" y1="7" x2="7" y2="7"/><line x1="2" y1="17" x2="7" y2="17"/><line x1="17" y1="17" x2="22" y2="17"/><line x1="17" y1="7" x2="22" y2="7"/></svg>';
+    case 'science':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.31L4.35 19.5A2 2 0 0 0 6.09 22h11.82a2 2 0 0 0 1.74-2.5L14 9.31V2h-4z"/><path d="M8.5 2h7M7 16h10"/></svg>';
+    case 'sports':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M6 12c0-3.3 2.7-6 6-6s6 2.7 6 6-2.7 6-6 6-6-2.7-6-6zM4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M19.07 4.93l-4.24 4.24M9.17 14.83l-4.24 4.24"/></svg>';
+    case 'specials':
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7L12 16.5 5.7 21l2.3-7-6-4.6h7.6L12 2z"/></svg>';
+    default:
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>';
+  }
+}
+
+function buildStoryThumbWrap(src, secKey, isCur) {
+  const wrap = document.createElement('span');
+  wrap.className = 'clean-story-thumb-wrap';
+  const fallback = getDefaultCover(secKey || 'top');
+  const img = document.createElement('img');
+  img.className = 'clean-story-thumb';
+  img.alt = '';
+  img.loading = 'lazy';
+  img.setAttribute('referrerpolicy', 'no-referrer');
+  img.src = src || fallback;
+  img.addEventListener('error', () => {
+    if (img.src !== fallback && !img.dataset.fallbackApplied) {
+      img.dataset.fallbackApplied = '1';
+      img.src = fallback;
+    }
+  });
+  wrap.appendChild(img);
+  if (isCur) {
+    const overlay = document.createElement('span');
+    overlay.className = 'clean-story-thumb-overlay';
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML = player.isPlaying
+      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="3.5" height="14" rx="1"/><rect x="14" y="5" width="3.5" height="14" rx="1"/></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+    wrap.appendChild(overlay);
+  }
+  return wrap;
+}
+
 function renderAllStoriesSheet() {
   const b = state.briefing;
   if (!b) return;
@@ -2792,136 +2878,250 @@ function renderAllStoriesSheet() {
   const countBadge = $('openAllStoriesLabel');
   if (countBadge) countBadge.textContent = `All ${b.stories.length}`;
 
-  const sub = $('allStoriesSub');
-  if (sub) sub.textContent = `${b.stories.length} stories today · tap to start listening`;
-
-  const grid = $('cleanTopicGrid');
-  if (grid) {
-    const ch = player.chapters.find((c) => c.id === player.current);
-    const currentSection = b.stories.find((s) => s.id === ch?.id)?.section || 'top';
-
-    const getTopicIcon = (key) => {
-      switch (key) {
-        case 'top':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
-        case 'markets':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>`;
-        case 'ai':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>`;
-        case 'tech':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>`;
-        case 'politics':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16M2 9l10-7 10 7H2zm4 3v7m4-7v7m4-7v7m4-7v7"/></svg>`;
-        case 'entertainment':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="2" y1="7" x2="7" y2="7"/><line x1="2" y1="17" x2="7" y2="17"/><line x1="17" y1="17" x2="22" y2="17"/><line x1="17" y1="7" x2="22" y2="7"/></svg>`;
-        case 'science':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.31L4.35 19.5A2 2 0 0 0 6.09 22h11.82a2 2 0 0 0 1.74-2.5L14 9.31V2h-4z"/><path d="M8.5 2h7M7 16h10"/></svg>`;
-        case 'sports':
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M6 12c0-3.3 2.7-6 6-6s6 2.7 6 6-2.7 6-6 6-6-2.7-6-6zM4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M19.07 4.93l-4.24 4.24M9.17 14.83l-4.24 4.24"/></svg>`;
-        default:
-          return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`;
-      }
-    };
-
-    grid.replaceChildren(...(b.sections || []).map((sec) => {
-      const stories = b.stories.filter((s) => s.section === sec.key || s.section === sec.logicalKey || (s.section && s.section.startsWith(sec.logicalKey)));
-      const count = stories.length || sec.count || 0;
-      if (!count) return null;
-      const isCurrent = currentSection === sec.key || currentSection === sec.logicalKey;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `clean-topic-btn ${isCurrent ? 'active' : ''}`;
-      btn.innerHTML = `
-        <span class="clean-topic-icon">${getTopicIcon(sec.logicalKey || sec.key)}</span>
-        <span class="clean-topic-info">
-          <span class="clean-topic-name">${escapeHtml(sec.title)}</span>
-          <span class="clean-topic-count">${isCurrent ? 'Playing now' : `${count} stories`}</span>
-        </span>
-      `;
-      btn.addEventListener('click', () => {
-        const firstStory = stories[0];
-        if (firstStory) {
-          player.seekTo(firstStory.start || 0);
-          player.audio.play().catch(() => {});
-        }
-        $('allStoriesSheet')?.classList.add('hidden');
-      });
-      return btn;
-    }).filter(Boolean));
+  const curStory = player.currentStory?.() || b.stories.find((s) => s.id === player.current) || null;
+  const activeStoryIdx = curStory ? b.stories.indexOf(curStory) + 1 : 0;
+  let totalTodayCount = b.stories.length;
+  if (Array.isArray(state.packContext?.rows) && state.packContext.rows.length) {
+    const activeVoice = b.voice?.id || '';
+    const uniqueDayKeys = new Set(
+      state.packContext.rows
+        .filter((r) => !activeVoice || !r.voice || r.voice === activeVoice)
+        .map((r) => `${r.section || 'top'}:${r.rank ?? r.title ?? ''}`)
+    );
+    if (uniqueDayKeys.size > totalTodayCount) totalTodayCount = uniqueDayKeys.size;
   }
 
-  // Populate searchable stories list
+  const sub = $('allStoriesSub');
+  if (sub) {
+    sub.textContent = activeStoryIdx > 0
+      ? `${totalTodayCount} stories today · Story ${activeStoryIdx} of ${b.stories.length}`
+      : `${b.stories.length} stories today · tap to start listening`;
+  }
+
+  const progFill = $('allStoriesProgressFill');
+  if (progFill) {
+    const dur = player.total || b.duration || 0;
+    const frac = dur > 0 ? Math.min(1, Math.max(0, (player.position || 0) / dur)) : 0;
+    progFill.style.width = `${(frac * 100).toFixed(1)}%`;
+  }
+
+  // Group stories by section order (preserving fallback group for unmatched sections)
+  const grouped = [];
+  const usedIds = new Set();
+  for (const sec of (b.sections || [])) {
+    const filterKey = sec.logicalKey || sec.key;
+    const secStories = b.stories.filter((s) => (
+      !usedIds.has(s.id) && (s.section === sec.key || s.section === sec.logicalKey || (s.section && filterKey && s.section.startsWith(filterKey)))
+    ));
+    if (!secStories.length) continue;
+    secStories.forEach((s) => usedIds.add(s.id));
+    grouped.push({ key: filterKey, title: sec.title || filterKey, stories: secStories });
+  }
+  const leftoverStories = b.stories.filter((s) => !usedIds.has(s.id));
+  if (leftoverStories.length) {
+    grouped.push({ key: 'more', title: 'More stories', stories: leftoverStories });
+  }
+
+  // Single-row horizontally scrollable section filter pills
+  const grid = $('cleanTopicGrid');
+  if (grid) {
+    const allPill = document.createElement('button');
+    allPill.type = 'button';
+    allPill.id = 'clearTopicFilterBtn';
+    allPill.dataset.topic = 'all';
+    const isAll = !state.activeTopicFilter;
+    allPill.className = `clean-topic-pill${isAll ? ' is-selected' : ''}`;
+    allPill.setAttribute('aria-pressed', String(isAll));
+    allPill.textContent = 'All sections';
+    allPill.addEventListener('click', () => {
+      state.activeTopicFilter = null;
+      renderAllStoriesSheet();
+    });
+
+    const sectionPills = grouped.map((grp) => {
+      const isFiltered = state.activeTopicFilter === grp.key;
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.dataset.topic = grp.key;
+      pill.className = `clean-topic-pill${isFiltered ? ' is-selected' : ''}`;
+      pill.setAttribute('aria-pressed', String(isFiltered));
+      pill.innerHTML = `<span class="clean-topic-pill-icon">${getSectionPillIcon(grp.key)}</span><span>${escapeHtml(grp.title)}</span><span class="clean-topic-pill-count">${grp.stories.length}</span>`;
+      pill.addEventListener('click', () => {
+        state.activeTopicFilter = (state.activeTopicFilter === grp.key) ? null : grp.key;
+        renderAllStoriesSheet();
+      });
+      return pill;
+    });
+
+    grid.replaceChildren(allPill, ...sectionPills);
+  }
+
+  // Section-grouped story feed with rounded thumbnails
   const list = $('cleanStoriesList');
   if (list) {
-    const storyItems = b.stories.map((story, i) => {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'clean-story-item';
-      item.dataset.storyId = story.id;
-      const isCur = player.current === story.id;
-      if (isCur) item.classList.add('current');
-      const safeSec = escapeHtml((story.section || 'NEWS').toUpperCase());
-      const safeTitle = escapeHtml(story.headline || story.title || 'Untitled');
-      const safeSrc = escapeHtml(story.source ? story.source.split('·')[0].trim() : 'Daily News');
-      const safeDur = escapeHtml(story.duration ? fmtTime(story.duration) : '20s');
-      item.innerHTML = `
-        <span class="clean-cat-pill" style="font-size:10px;padding:2px 6px;">${safeSec}</span>
-        <div class="clean-story-item-text">
-          <div class="clean-story-item-title">${i + 1}. ${safeTitle}</div>
-          <div class="clean-story-item-sub">${safeSrc} · ${safeDur}</div>
-        </div>
-      `;
-      item.addEventListener('click', () => {
-        player.playChapter(story.id);
+    const activeFilter = state.activeTopicFilter;
+    const visibleGroups = activeFilter ? grouped.filter((g) => g.key === activeFilter) : grouped;
+
+    const groupNodes = visibleGroups.map((grp) => {
+      const secWrap = document.createElement('section');
+      secWrap.className = 'clean-section-group';
+      secWrap.dataset.section = grp.key;
+
+      const head = document.createElement('div');
+      head.className = 'clean-section-group-head';
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'clean-section-group-title-wrap';
+      titleWrap.innerHTML = `<span class="clean-section-group-icon">${getSectionPillIcon(grp.key)}</span><span class="clean-section-group-title">${escapeHtml(grp.title)}</span><span class="clean-section-group-count">${grp.stories.length}</span>`;
+
+      const playSecBtn = document.createElement('button');
+      playSecBtn.type = 'button';
+      playSecBtn.className = 'clean-play-section-btn';
+      playSecBtn.textContent = 'Play section';
+      playSecBtn.addEventListener('click', () => {
+        if (grp.stories[0]) {
+          player.playChapter(grp.stories[0].id);
+          $('allStoriesSheet')?.classList.add('hidden');
+        }
+      });
+      head.append(titleWrap, playSecBtn);
+
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'clean-section-group-items';
+      for (const story of grp.stories) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'clean-story-item';
+        item.dataset.storyId = story.id;
+        const isCur = player.current === story.id;
+        if (isCur) item.classList.add('current');
+
+        const thumbSrc = (story.image && !player.failedImages?.has(story.image))
+          ? story.image
+          : (story.image_url || getDefaultCover(story.section));
+        const thumbWrap = buildStoryThumbWrap(thumbSrc, story.section, isCur);
+
+        const textWrap = document.createElement('div');
+        textWrap.className = 'clean-story-item-text';
+        const safeTitle = escapeHtml(story.headline || story.title || 'Untitled');
+        const safeSrc = escapeHtml(story.source ? story.source.split('·')[0].trim() : 'Daily News');
+        const safeDur = escapeHtml(fmtStoryDur(story.duration || 20));
+        const subHtml = isCur
+          ? `<span class="clean-now-playing-label">Now playing</span><span aria-hidden="true">·</span><span>${safeSrc}</span><span aria-hidden="true">·</span><span class="clean-story-dur">${safeDur}</span>`
+          : `<span>${safeSrc}</span><span aria-hidden="true">·</span><span class="clean-story-dur">${safeDur}</span>`;
+        textWrap.innerHTML = `<div class="clean-story-item-title">${safeTitle}</div><div class="clean-story-item-sub">${subHtml}</div>`;
+
+        item.append(thumbWrap, textWrap);
+        item.addEventListener('click', () => {
+          player.playChapter(story.id);
+          $('allStoriesSheet')?.classList.add('hidden');
+        });
+        itemsWrap.appendChild(item);
+      }
+
+      secWrap.append(head, itemsWrap);
+      return secWrap;
+    });
+
+    const specialChapters = activeFilter ? [] : (b.chapters || []).filter((c) => isSpecialSegmentId(c.id));
+    if (specialChapters.length) {
+      const secWrap = document.createElement('section');
+      secWrap.className = 'clean-section-group';
+      secWrap.dataset.section = 'specials';
+
+      const head = document.createElement('div');
+      head.className = 'clean-section-group-head';
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'clean-section-group-title-wrap';
+      titleWrap.innerHTML = `<span class="clean-section-group-icon">${getSectionPillIcon('specials')}</span><span class="clean-section-group-title">Specials</span><span class="clean-section-group-count">${specialChapters.length}</span>`;
+
+      const playSecBtn = document.createElement('button');
+      playSecBtn.type = 'button';
+      playSecBtn.className = 'clean-play-section-btn';
+      playSecBtn.textContent = 'Play section';
+      playSecBtn.addEventListener('click', () => {
+        player.playChapter(specialChapters[0].id);
         $('allStoriesSheet')?.classList.add('hidden');
       });
-      return item;
-    });
-    const specialChapters = (b.chapters || []).filter((c) => isSpecialSegmentId(c.id));
-    const specialItems = specialChapters.map((ch) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'clean-story-row-wrap';
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'clean-story-item';
-      item.dataset.storyId = ch.id;
-      if (player.current === ch.id) item.classList.add('current');
-      const isRewind = ch.id.startsWith('pod_weekend_rewind');
-      const dur = Math.max(1, Math.round((ch.end || 0) - (ch.start || 0)));
-      item.innerHTML = `
-        <span class="clean-cat-pill" style="font-size:10px;padding:2px 6px;">${isRewind ? 'REWIND' : 'BONUS'}</span>
-        <div class="clean-story-item-text">
-          <div class="clean-story-item-title">${escapeHtml(ch.title || (isRewind ? 'Weekend Rewind' : 'Bonus Segment'))}</div>
-          <div class="clean-story-item-sub">Vatzy &amp; Mina · ${escapeHtml(fmtTime(dur))}</div>
-        </div>
-      `;
-      item.addEventListener('click', () => {
-        player.playChapter(ch.id);
-        $('allStoriesSheet')?.classList.add('hidden');
-      });
-      const shareBtn = document.createElement('button');
-      shareBtn.type = 'button';
-      shareBtn.className = 'clean-story-share-btn';
-      shareBtn.setAttribute('aria-label', `Share ${ch.title || (isRewind ? 'Weekend Rewind' : 'Bonus Segment')}`);
-      shareBtn.title = isRewind ? 'Share Weekend Rewind' : 'Share Bonus Segment';
-      shareBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 12v7h14v-7"/></svg>';
-      shareBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openShareModal(player.shareTargetFor(ch, null));
-      });
-      wrap.append(item, shareBtn);
-      return wrap;
-    });
-    list.replaceChildren(...storyItems, ...specialItems);
+      head.append(titleWrap, playSecBtn);
+
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'clean-section-group-items';
+      for (const ch of specialChapters) {
+        const wrap = document.createElement('div');
+        wrap.className = 'clean-story-row-wrap';
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'clean-story-item';
+        item.dataset.storyId = ch.id;
+        const isCur = player.current === ch.id;
+        if (isCur) item.classList.add('current');
+        const isRewind = ch.id.startsWith('pod_weekend_rewind');
+        const dur = Math.max(1, Math.round((ch.end || 0) - (ch.start || 0)));
+
+        const thumbWrap = buildStoryThumbWrap(getDefaultCover('top'), 'top', isCur);
+        const textWrap = document.createElement('div');
+        textWrap.className = 'clean-story-item-text';
+        const safeDur = escapeHtml(fmtStoryDur(dur));
+        const subHtml = isCur
+          ? `<span class="clean-now-playing-label">Now playing</span><span aria-hidden="true">·</span><span>Vatzy &amp; Mina</span><span aria-hidden="true">·</span><span class="clean-story-dur">${safeDur}</span>`
+          : `<span>${isRewind ? 'REWIND' : 'BONUS'}</span><span aria-hidden="true">·</span><span>Vatzy &amp; Mina</span><span aria-hidden="true">·</span><span class="clean-story-dur">${safeDur}</span>`;
+        textWrap.innerHTML = `<div class="clean-story-item-title">${escapeHtml(ch.title || (isRewind ? 'Weekend Rewind' : 'Bonus Segment'))}</div><div class="clean-story-item-sub">${subHtml}</div>`;
+        item.append(thumbWrap, textWrap);
+        item.addEventListener('click', () => {
+          player.playChapter(ch.id);
+          $('allStoriesSheet')?.classList.add('hidden');
+        });
+
+        const shareBtn = document.createElement('button');
+        shareBtn.type = 'button';
+        shareBtn.className = 'clean-story-share-btn';
+        shareBtn.setAttribute('aria-label', `Share ${ch.title || (isRewind ? 'Weekend Rewind' : 'Bonus Segment')}`);
+        shareBtn.title = isRewind ? 'Share Weekend Rewind' : 'Share Bonus Segment';
+        shareBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 12v7h14v-7"/></svg>';
+        shareBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openShareModal(player.shareTargetFor(ch, null));
+        });
+        wrap.append(item, shareBtn);
+        itemsWrap.appendChild(wrap);
+      }
+
+      secWrap.append(head, itemsWrap);
+      groupNodes.push(secWrap);
+    }
+
+    list.replaceChildren(...groupNodes);
+    const curQuery = $('cleanStoriesSearch')?.value || '';
+    if (curQuery.trim()) filterAllStoriesList(curQuery);
   }
 }
 
 function filterAllStoriesList(q) {
   const query = (q || '').toLowerCase().trim();
-  document.querySelectorAll('#cleanStoriesList .clean-story-item').forEach((item) => {
-    const text = item.textContent.toLowerCase();
-    item.classList.toggle('hidden', query.length > 0 && !text.includes(query));
+  const list = $('cleanStoriesList');
+  if (!list) return;
+  let visibleTotal = 0;
+  list.querySelectorAll('.clean-section-group').forEach((grp) => {
+    let groupVisible = 0;
+    grp.querySelectorAll('.clean-section-group-items > .clean-story-item, .clean-section-group-items > .clean-story-row-wrap').forEach((el) => {
+      const match = query.length === 0 || el.textContent.toLowerCase().includes(query);
+      el.classList.toggle('hidden', !match);
+      if (match) groupVisible += 1;
+    });
+    grp.classList.toggle('hidden', groupVisible === 0);
+    visibleTotal += groupVisible;
   });
+  let emptyEl = list.querySelector('.clean-stories-empty');
+  if (query.length > 0 && visibleTotal === 0) {
+    if (!emptyEl) {
+      emptyEl = document.createElement('div');
+      emptyEl.className = 'clean-stories-empty';
+      emptyEl.textContent = 'No stories match your search.';
+      list.appendChild(emptyEl);
+    }
+  } else if (emptyEl) {
+    emptyEl.remove();
+  }
 }
 
 function openAllStoriesSheet() {
@@ -2944,6 +3144,10 @@ function syncLengthPills() {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-checked', String(on));
   });
+  const cycleBtn = $('cleanLengthCycleBtn');
+  if (cycleBtn) {
+    cycleBtn.textContent = cur === 'short' ? '3 min' : (cur === 'medium' ? '8 min' : 'Full');
+  }
 }
 
 function setLengthPreset(preset) {
@@ -2991,7 +3195,7 @@ function renderStreakAndCatchUp() {
   const badge = $('cleanStreakBadge');
   if (badge) {
     if (info.streak >= 1) {
-      badge.textContent = `${info.streak}-day streak`;
+      badge.textContent = `${info.streak}d streak`;
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');
@@ -3004,7 +3208,11 @@ function renderStreakAndCatchUp() {
     if (gap >= 2) catchUpBtn.textContent = `Missed ${gap}d · 2-min catch-up`;
   }
   const savedCount = $('savedStoriesCount');
-  if (savedCount) savedCount.textContent = String(getSavedStories(ls).length);
+  if (savedCount) {
+    const n = getSavedStories(ls).length;
+    savedCount.textContent = String(n);
+    savedCount.classList.toggle('is-zero', n === 0);
+  }
 }
 
 function renderPollInto(container, poll, { date, edition } = {}) {
@@ -3106,17 +3314,20 @@ window.syncStoryEngagementUI = (story, ch, isIntroOrBanter) => {
     }
   }
   const deeperWrap = $('cleanDeeperDetails');
+  const deeperSection = $('cleanDeeperSection');
   const deeperList = $('cleanDeeperList');
   if (deeperWrap && deeperList) {
-    const hasContent = active && (pts.length > 0 || showPoll);
-    deeperWrap.classList.toggle('hidden', !hasContent);
-    if (!hasContent) deeperWrap.open = false;
-    deeperList.classList.toggle('hidden', pts.length === 0);
-    const summaryLabel = deeperWrap.querySelector('.clean-deeper-summary span');
-    if (summaryLabel) {
-      summaryLabel.textContent = pts.length > 0 && showPoll
-        ? 'Go deeper · Poll'
-        : (pts.length > 0 ? 'Go deeper' : 'Daily listener poll');
+    deeperWrap.classList.remove('hidden');
+    const hasDeeper = active && pts.length > 0;
+    if (deeperSection) deeperSection.classList.toggle('hidden', !hasDeeper);
+    deeperList.classList.toggle('hidden', !hasDeeper);
+    const collapsedLabel = hasDeeper && showPoll
+      ? 'Deeper · Poll'
+      : (hasDeeper ? 'Deeper' : (showPoll ? 'Poll' : 'Transcript'));
+    deeperWrap.dataset.collapsedLabel = collapsedLabel;
+    const toggleLabel = $('cleanDeeperToggleLabel');
+    if (toggleLabel) {
+      toggleLabel.textContent = deeperWrap.open ? 'Hide' : collapsedLabel;
     }
     const sig = active ? `${key}|${pts.map((pt) => `${pt.label}:${pt.text}`).join('|')}` : '';
     if (active && lastEngStorySig !== sig) {
@@ -3174,7 +3385,10 @@ function renderSavedStoriesList() {
   const list = $('cleanSavedList');
   const countEl = $('savedStoriesCount');
   const items = getSavedStories(ls);
-  if (countEl) countEl.textContent = String(items.length);
+  if (countEl) {
+    countEl.textContent = String(items.length);
+    countEl.classList.toggle('is-zero', items.length === 0);
+  }
   if (!list) return;
   if (!items.length) {
     list.replaceChildren(h('div', { class: 'clean-saved-empty' }, 'No saved stories yet. Tap the bookmark icon on any card to save it here.'));
@@ -3224,6 +3438,7 @@ async function loadCatchUpBriefing() {
       return;
     }
     state.briefing = catchUp;
+    state.activeTopicFilter = null;
     $('allStoriesSheet')?.classList.add('hidden');
     displayBriefing();
     player.loadClip(0, { seek: 0, autoplay: true });
@@ -3301,6 +3516,25 @@ function initEngagementUI() {
   renderStreakAndCatchUp();
   document.querySelectorAll('#cleanLengthBar .clean-length-pill').forEach((btn) => {
     btn.addEventListener('click', () => setLengthPreset(btn.dataset.length));
+  });
+  $('cleanLengthCycleBtn')?.addEventListener('click', () => {
+    const order = ['short', 'medium', 'full'];
+    const idx = order.indexOf(state.lengthPreset || 'full');
+    setLengthPreset(order[(idx + 1) % order.length]);
+  });
+  const deeperDetails = $('cleanDeeperDetails');
+  if (deeperDetails) {
+    deeperDetails.addEventListener('toggle', () => {
+      const toggleLabel = $('cleanDeeperToggleLabel');
+      if (toggleLabel) {
+        toggleLabel.textContent = deeperDetails.open ? 'Hide' : (deeperDetails.dataset.collapsedLabel || 'Deeper');
+      }
+    });
+  }
+  $('cleanDeeperCloseBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const d = $('cleanDeeperDetails');
+    if (d) d.open = false;
   });
   $('cleanBookmarkBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3881,11 +4115,40 @@ function bindEvents() {
   $('menuSaveBtn')?.addEventListener('click', saveMenuChanges);
   $('menuDiscardBtn')?.addEventListener('click', discardMenuChanges);
 
-  // All Stories Sheet bindings
+  // All Stories Sheet & Desktop Topbar bindings
   $('openAllStoriesBtn')?.addEventListener('click', openAllStoriesSheet);
   $('closeAllStoriesBtn')?.addEventListener('click', () => $('allStoriesSheet')?.classList.add('hidden'));
   $('allStoriesSheet')?.addEventListener('click', (e) => {
     if (e.target === $('allStoriesSheet')) $('allStoriesSheet')?.classList.add('hidden');
+  });
+  $('toggleStoriesSearchBtn')?.addEventListener('click', () => {
+    const wrap = $('cleanStoriesSearchWrap');
+    const btn = $('toggleStoriesSearchBtn');
+    const input = $('cleanStoriesSearch');
+    if (!wrap || !btn) return;
+    const willOpen = wrap.classList.contains('hidden');
+    wrap.classList.toggle('hidden', !willOpen);
+    btn.classList.toggle('is-open', willOpen);
+    btn.setAttribute('aria-expanded', String(willOpen));
+    if (willOpen) {
+      input?.focus();
+    } else if (input) {
+      input.value = '';
+      filterAllStoriesList('');
+    }
+  });
+  $('clearTopicFilterBtn')?.addEventListener('click', () => {
+    state.activeTopicFilter = null;
+    renderAllStoriesSheet();
+  });
+  $('desktopEditionBtn')?.addEventListener('click', openMenuDrawer);
+  $('desktopAccountBtn')?.addEventListener('click', () => {
+    const hasAccount = Boolean(state.profile?.id || state.profile?.email);
+    if (!hasAccount) {
+      openSignIn('menu');
+    } else {
+      openAccountModal();
+    }
   });
   $('cleanStoriesSearch')?.addEventListener('input', (e) => filterAllStoriesList(e.target.value));
 
@@ -4012,6 +4275,7 @@ function bindEvents() {
   player.addEventListener('chapter', renderAllStoriesSheet);
   player.addEventListener('state', syncPlaying);
   player.addEventListener('state', syncMini);
+  player.addEventListener('state', renderAllStoriesSheet);
   // Follow-along stands down for a moment whenever the listener scrolls the page.
   const noteScroll = () => { lastScroll = Date.now(); };
   for (const ev of ['scroll', 'wheel', 'touchstart']) window.addEventListener(ev, noteScroll, { passive: true });
