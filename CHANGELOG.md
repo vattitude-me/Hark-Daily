@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.33] - 2026-12-27
+
+### Changed
+- **Obsidian glass editorial redesign (`web/index.html`, `web/css/styles.css`, `web/js/player.js`, `web/js/app.js`)**:
+  - Replaced the card-deck backdrop with a full-bleed editorial photography canvas (`#ambientStoryBackdrop`) layered with top/bottom obsidian scrims and a subtle bottom amber glow.
+  - Added `Fraunces` display typography (`--font-display`) for headlines and sheet titles plus `JetBrains Mono` (`--font-mono`, `tabular-nums`) for timestamps, story counters, queue indices, playback speed, and version metadata.
+  - Added six calibrated obsidian glass surface classes (`.glass-layer-1`, `.glass-layer-2`, `.glass-sheet`, `.glass-rail`, `.glass-control`, `.glass-play-btn`) with specular highlights and reduced-motion-safe voice bars (amber for Vatzy, sky blue for Mina).
+  - Replaced the inline teleprompter area with a compact 2-line live caption strip (`#cleanLiveCaption`) that expands upward into a scrollable glass sheet holding the full interactive AI Duo transcript, **Go deeper** bullets, and **Daily listener poll**.
+  - Streamlined the bottom player into a compact 2-row `.glass-layer-1` dock featuring a 48-bar glowing amber waveform scrubber, responsive length switcher (`3 min` / `8 min` / `Full` on wide screens, cycle pill on narrow screens), centered transport controls, and `1×` speed pill.
+  - Added a persistent desktop split-stage right queue rail (`>= 1024px`, `380px` / `xl: 410px`) and refreshed **Jump to a section** sheet with collapsible search toggle, episode progress hairline bar, underline tabs (**Today** / **Saved** / **Catch-Up**), single-row scrollable section filter pills (`All sections` + per-section counts), section-grouped story rows with rounded thumbnails and **Play section** buttons, active `Now playing` elevation, and preserved **Rewind** and **Bonus** sharing.
+  - Refreshed the Settings drawer, Account modal, Feedback modal, Caught-Up dialog, and Toast notifications with obsidian glass styling, amber toggles/tabs, emerald sync banner, and rose danger styling.
+
+---
+
 ## [1.0.32] - 2026-12-26
 
 ### Added

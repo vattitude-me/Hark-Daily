@@ -81,16 +81,19 @@
   <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml">
 
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#17120E">
+  <meta name="theme-color" content="#080A0F">
   <link rel="preconnect" href="https://oohbmeffdncyzujmeqcz.supabase.co" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="preload" href="/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="modulepreload" href="/js/app.js?v=116">
+  <link rel="modulepreload" href="/js/app.js?v=117">
   <link rel="modulepreload" href="/js/api.js">
   <link rel="modulepreload" href="/js/player.js">
   <link rel="modulepreload" href="/js/storypack.js">
   <link rel="modulepreload" href="/js/network.js">
-  <link rel="stylesheet" href="/css/styles.css?v=76">
+  <link rel="stylesheet" href="/css/styles.css?v=77">
   <script>
     try {
       const t = localStorage.getItem('mb-theme');
@@ -346,8 +349,11 @@
 
   <!-- ================================================================ Clean Player App Canvas -->
   <div class="app-canvas" id="appCanvas">
-    <!-- Ambient Dynamic Story Backdrop (refracts current story artwork) -->
+    <!-- Ambient Dynamic Story Backdrop (full-bleed editorial photo canvas) -->
     <div class="ambient-story-backdrop" id="ambientStoryBackdrop" aria-hidden="true"></div>
+    <div class="editorial-scrim-top" aria-hidden="true"></div>
+    <div class="editorial-scrim-bottom" aria-hidden="true"></div>
+    <div class="editorial-scrim-glow" aria-hidden="true"></div>
 
     <!-- Ambient Aurora Glow Orbs from Mock -->
     <div class="aurora-orb orb-amber" aria-hidden="true"></div>
@@ -375,19 +381,45 @@
 
       <!-- Top Bar with Flat Mark + Typography -->
       <header class="clean-topbar" id="cleanTopbar">
-        <button class="clean-glass-circle" id="openMenuBtn" type="button" aria-label="Open menu">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
-        </button>
-        <div class="clean-brand" aria-label="Hark Daily">
-          <img src="/icons/logo-transparent.png" class="clean-brand-3d-logo" alt="Hark logo" width="36" height="36">
+        <div class="clean-topbar-left">
+          <button class="clean-glass-circle glass-control" id="openMenuBtn" type="button" aria-label="Open menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
+          </button>
+          <div class="clean-brand clean-brand-desktop" aria-label="Hark Daily">
+            <span class="clean-brand-squircle" aria-hidden="true">
+              <img src="/icons/logo-transparent.png" class="clean-brand-3d-logo" alt="" width="28" height="28">
+            </span>
+            <div class="clean-brand-text">
+              <span class="clean-brand-name">hark</span><span class="clean-brand-sub">DAILY</span>
+            </div>
+          </div>
+        </div>
+        <div class="clean-brand clean-brand-mobile" aria-label="Hark Daily">
+          <span class="clean-brand-squircle" aria-hidden="true">
+            <img src="/icons/logo-transparent.png" class="clean-brand-3d-logo" alt="Hark logo" width="28" height="28">
+          </span>
           <div class="clean-brand-text">
             <span class="clean-brand-name">hark</span><span class="clean-brand-sub">DAILY</span>
           </div>
         </div>
-        <button class="clean-glass-pill" id="openAllStoriesBtn" type="button" aria-label="All stories">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></svg>
-          <span id="openAllStoriesLabel">All Stories</span>
-        </button>
+        <div class="clean-desktop-edition-pill" id="cleanDesktopEditionPill">
+          <span id="cleanDesktopEditionName">Canada Edition</span>
+          <span class="clean-meta-sep" aria-hidden="true">·</span>
+          <span id="cleanDesktopEditionDate">Today</span>
+        </div>
+        <div class="clean-topbar-right">
+          <button class="clean-glass-pill glass-control" id="openAllStoriesBtn" type="button" aria-label="All stories">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FCD34D" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></svg>
+            <span id="openAllStoriesLabel">All Stories</span>
+          </button>
+          <button class="clean-glass-pill glass-control clean-desktop-only" id="desktopEditionBtn" type="button" aria-label="Edition preferences">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>
+            <span>Edition</span>
+          </button>
+          <button class="clean-glass-circle glass-control clean-desktop-only" id="desktopAccountBtn" type="button" aria-label="Account">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0114 0"/></svg>
+          </button>
+        </div>
       </header>
 
       <!-- Main Glass Player Card Deck with 3D Stack -->
@@ -416,9 +448,9 @@
           </div>
         </div>
 
-        <!-- Front Active Story Card (Shifted slightly left to reveal stack) -->
+        <!-- Front Active Story Card (editorial layout over full-bleed photography) -->
         <div class="clean-player-card clean-player-card-front" id="cleanPlayerCard">
-          <!-- Taller Cover Image Wrap with Share button overlaid on top right -->
+          <!-- Upper transparent viewport over full-bleed photo; tap to play or pause -->
           <div class="clean-cover-wrap" id="playerCoverWrap" role="button" tabindex="0" title="Tap to play or pause">
             <img id="playerCoverImg" class="clean-cover-img" alt="" referrerpolicy="no-referrer" src="/icons/covers/default.svg">
             <div class="clean-cover-fallback hidden" id="playerCoverFallback">
@@ -433,106 +465,136 @@
               </svg>
               <span id="playerCoverBadgeText">AI Duo · Vatzy &amp; Mina</span>
             </div>
-            <div class="clean-cover-actions">
-              <button class="clean-cover-share-btn clean-cover-action-btn" type="button" id="cleanBookmarkBtn" aria-label="Save story" aria-pressed="false" title="Save story for later">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
-                </svg>
-              </button>
-              <button class="clean-cover-share-btn clean-cover-action-btn" type="button" id="cleanReportBtn" aria-label="Report article or audio issue" title="Report issue with this story">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                  <line x1="12" y1="8" x2="12" y2="12"/>
-                  <line x1="12" y1="16" x2="12.01" y2="16"/>
-                </svg>
-              </button>
-              <button class="clean-cover-share-btn clean-cover-action-btn" type="button" id="cleanShareBtn" aria-label="Share story" title="Share story">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 15V4M8 8l4-4 4 4M5 12v7h14v-7"/>
-                </svg>
-              </button>
-            </div>
           </div>
 
-          <!-- Story Metadata Row with subtle Read Article link -->
-          <div class="clean-meta-row">
-            <div class="clean-meta-left">
-              <span class="clean-cat-pill" id="cleanCatBadge">TOP STORIES</span>
-              <span class="clean-format-badge hidden" id="cleanFormatBadge">DEEP DIVE</span>
-              <span class="clean-source-title" id="cleanSourceTitle">Hark Daily</span>
-              <a class="clean-source-link" id="cleanSourceLink" target="_blank" rel="noopener noreferrer" aria-label="Read original coverage">
-                <span id="cleanSourceLinkName">Read article</span>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>
-              </a>
+          <!-- Floating Editorial Story Block -->
+          <div class="clean-editorial-block">
+            <!-- Story Metadata Row + Circular Glass Actions -->
+            <div class="clean-meta-row">
+              <div class="clean-meta-left">
+                <span class="clean-cat-pill" id="cleanCatBadge">TOP STORIES</span>
+                <span class="clean-format-badge hidden" id="cleanFormatBadge">DEEP DIVE</span>
+                <span class="clean-meta-dot" aria-hidden="true">·</span>
+                <span class="clean-source-title" id="cleanSourceTitle">Hark Daily</span>
+                <a class="clean-source-link" id="cleanSourceLink" target="_blank" rel="noopener noreferrer" aria-label="Read original coverage">
+                  <span id="cleanSourceLinkName">Read</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>
+                </a>
+                <span class="clean-meta-dot" aria-hidden="true">·</span>
+                <span class="clean-story-counter" id="cleanStoryCounter"></span>
+              </div>
+              <div class="clean-cover-actions">
+                <button class="clean-cover-share-btn clean-cover-action-btn glass-control" type="button" id="cleanBookmarkBtn" aria-label="Save story" aria-pressed="false" title="Save story for later">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+                  </svg>
+                </button>
+                <button class="clean-cover-share-btn clean-cover-action-btn glass-control" type="button" id="cleanReportBtn" aria-label="Report article or audio issue" title="Report issue with this story">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                    <line x1="12" y1="8" x2="12" y2="12"/>
+                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                  </svg>
+                </button>
+                <button class="clean-cover-share-btn clean-cover-action-btn glass-control" type="button" id="cleanShareBtn" aria-label="Share story" title="Share story">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 15V4M8 8l4-4 4 4M5 12v7h14v-7"/>
+                  </svg>
+                </button>
+              </div>
             </div>
-            <span class="clean-story-counter" id="cleanStoryCounter"></span>
+
+            <!-- Editorial Headline -->
+            <h1 class="clean-story-headline" id="cleanStoryHeadline">Loading your briefing…</h1>
+
+            <!-- Compact 2-Line Live Caption Strip + Expandable Glass Transcript / Go Deeper / Poll Sheet -->
+            <details class="clean-deeper-details" id="cleanDeeperDetails">
+              <summary class="clean-deeper-summary glass-layer-2">
+                <span class="clean-live-voice-bars" id="cleanLiveVoiceBars" aria-hidden="true">
+                  <span class="clean-voice-bar animate-voice-1"></span>
+                  <span class="clean-voice-bar animate-voice-2"></span>
+                  <span class="clean-voice-bar animate-voice-3"></span>
+                </span>
+                <span class="clean-live-caption-col">
+                  <span class="clean-live-speaker" id="cleanLiveSpeaker">Vatzy &amp; Mina</span>
+                  <span class="clean-live-caption" id="cleanLiveCaption">Tap play to listen and read along.</span>
+                </span>
+                <span class="clean-deeper-pill">
+                  <span id="cleanDeeperToggleLabel">Deeper</span>
+                  <svg class="clean-deeper-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </span>
+              </summary>
+              <div class="clean-deeper-body glass-sheet glass-scroll">
+                <div class="clean-deeper-sheet-head">
+                  <span class="clean-deeper-sheet-title">AI Duo Transcript &amp; Context <span class="clean-meta-dot" aria-hidden="true">·</span> <span id="cleanDeeperSource">Hark Daily</span></span>
+                  <button type="button" class="clean-deeper-close-btn" id="cleanDeeperCloseBtn" aria-label="Collapse transcript and context">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+                  </button>
+                </div>
+                <div class="clean-teleprompter" id="transcriptBody" tabindex="0" aria-label="Read along with speech">
+                  <p class="clean-sentences" id="transcriptText">Tap play to listen and read along.</p>
+                </div>
+                <div class="clean-deeper-section" id="cleanDeeperSection">
+                  <div class="clean-deeper-overline">Go deeper</div>
+                  <ul class="clean-deeper-list" id="cleanDeeperList"></ul>
+                </div>
+                <div class="clean-poll-card hidden" id="cleanInlinePoll"></div>
+              </div>
+            </details>
           </div>
-
-          <!-- Headline -->
-          <h1 class="clean-story-headline" id="cleanStoryHeadline">Loading your briefing…</h1>
-
-          <!-- Teleprompter / Read-Along (Clean plain text, highlighted spoken phrase, soft fade) -->
-          <div class="clean-teleprompter" id="transcriptBody" tabindex="0" aria-label="Read along with speech">
-            <p class="clean-sentences" id="transcriptText">Tap play to listen and read along.</p>
-          </div>
-
-          <!-- Go Deeper native inline disclosure (pre-generated context bullets + featured daily poll) -->
-          <details class="clean-deeper-details" id="cleanDeeperDetails">
-            <summary class="clean-deeper-summary">
-              <svg class="clean-deeper-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              <span>Go deeper</span>
-            </summary>
-            <div class="clean-deeper-body">
-              <ul class="clean-deeper-list" id="cleanDeeperList"></ul>
-              <div class="clean-poll-card hidden" id="cleanInlinePoll"></div>
-            </div>
-          </details>
         </div>
       </div>
 
-      <!-- Stationed Bottom Dock: Duration pills, Waveform flanked by Restart & Speed above Controls -->
+      <!-- Stationed Bottom Dock: Compact 2-Row Obsidian Glass Player Dock -->
       <div class="clean-card-bottom-dock">
-        <div class="clean-length-bar" id="cleanLengthBar" role="radiogroup" aria-label="Briefing length">
-          <button type="button" class="clean-length-pill" role="radio" aria-checked="false" data-length="short">3 min</button>
-          <button type="button" class="clean-length-pill" role="radio" aria-checked="false" data-length="medium">8 min</button>
-          <button type="button" class="clean-length-pill active" role="radio" aria-checked="true" data-length="full">Full</button>
-        </div>
-        <div class="clean-scrubber-row" id="cleanScrubberRow">
-          <button class="clean-scrubber-btn" id="cleanRestartBtn" type="button" aria-label="Restart episode from start" title="Restart episode from start">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/>
-              <path d="M3 3v5h5"/>
-            </svg>
-          </button>
-
-          <!-- 40-Bar Acoustic Waveform Scrubber -->
-          <div class="clean-waveform-wrap" id="cleanWaveformWrap">
-            <div class="clean-waveform-bars" id="cleanWaveBars" role="slider" aria-label="Seek through episode" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <!-- Dynamically populated 40 acoustic waveform bars -->
+        <div class="clean-dock-glass glass-layer-1">
+          <!-- Row 1: Elapsed + 48-Bar Acoustic Waveform + Remaining -->
+          <div class="clean-dock-wave-row">
+            <span id="cleanCurTime">0:00</span>
+            <div class="clean-waveform-wrap" id="cleanWaveformWrap">
+              <div class="clean-waveform-bars" id="cleanWaveBars" role="slider" aria-label="Seek through episode" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <!-- Dynamically populated 48 acoustic waveform bars -->
+              </div>
             </div>
-            <div class="clean-waveform-times">
-              <span id="cleanCurTime">0:00</span>
-              <span id="cleanDurTime">--:--</span>
-            </div>
+            <span id="cleanDurTime">--:--</span>
           </div>
 
-          <button class="clean-scrubber-btn clean-speed-btn" id="cleanSpeedBtn" type="button" aria-label="Playback speed" title="Playback speed (tap to cycle)">
-            <span id="cleanSpeedVal">1×</span>
-          </button>
-        </div>
+          <!-- Row 2: Length Switcher | Transport Controls | Speed -->
+          <div class="clean-scrubber-row" id="cleanScrubberRow">
+            <div class="clean-dock-left">
+              <div class="clean-length-bar" id="cleanLengthBar" role="radiogroup" aria-label="Briefing length">
+                <button type="button" class="clean-length-pill" role="radio" aria-checked="false" data-length="short">3 min</button>
+                <button type="button" class="clean-length-pill" role="radio" aria-checked="false" data-length="medium">8 min</button>
+                <button type="button" class="clean-length-pill active" role="radio" aria-checked="true" data-length="full">Full</button>
+              </div>
+              <button type="button" class="clean-length-cycle-btn glass-control" id="cleanLengthCycleBtn" aria-label="Cycle briefing length">Full</button>
+            </div>
 
-        <!-- Bottom Transport Dock -->
-        <div class="clean-transport-dock">
-          <button class="clean-nav-btn" id="cleanPrevBtn" type="button" aria-label="Previous story">
-            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14L8 12z" fill="#FFFFFF"/><path d="M5.5 5v14" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/></svg>
-          </button>
-          <button class="clean-play-circle" id="cleanPlayBtn" type="button" aria-label="Play episode">
-            <svg class="clean-play-icon" width="50" height="50" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#1F1A14"/></svg>
-            <svg class="clean-pause-icon" width="42" height="42" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.5" height="14" rx="1" fill="#1F1A14"/><rect x="14" y="5" width="3.5" height="14" rx="1" fill="#1F1A14"/></svg>
-          </button>
-          <button class="clean-nav-btn" id="cleanNextBtn" type="button" aria-label="Next story">
-            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14l11-7z" fill="#FFFFFF"/><path d="M18.5 5v14" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/></svg>
-          </button>
+            <div class="clean-transport-dock">
+              <button class="clean-scrubber-btn" id="cleanRestartBtn" type="button" aria-label="Restart episode from start" title="Restart episode from start">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/>
+                  <path d="M3 3v5h5"/>
+                </svg>
+              </button>
+              <button class="clean-nav-btn" id="cleanPrevBtn" type="button" aria-label="Previous story">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14L8 12z" fill="currentColor"/><path d="M5.5 5v14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+              </button>
+              <button class="clean-play-circle glass-play-btn" id="cleanPlayBtn" type="button" aria-label="Play episode">
+                <svg class="clean-play-icon" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#12100B"/></svg>
+                <svg class="clean-pause-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.5" height="14" rx="1" fill="#12100B"/><rect x="14" y="5" width="3.5" height="14" rx="1" fill="#12100B"/></svg>
+              </button>
+              <button class="clean-nav-btn" id="cleanNextBtn" type="button" aria-label="Next story">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14l11-7z" fill="currentColor"/><path d="M18.5 5v14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+
+            <div class="clean-dock-right">
+              <button class="clean-scrubber-btn clean-speed-btn glass-control" id="cleanSpeedBtn" type="button" aria-label="Playback speed" title="Playback speed (tap to cycle)">
+                <span id="cleanSpeedVal">1×</span>
+              </button>
+            </div>
+          </div>
         </div>
         <div class="clean-meta-footer">
           <div class="clean-generated-period" id="cleanGeneratedPeriod" aria-live="polite">Generated Today</div>
@@ -689,7 +751,7 @@
               <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
             </div>
             <div class="clean-drawer-version-row">
-              <div class="clean-drawer-version" id="cleanDrawerVersion">Hark Daily v1.0.32</div>
+              <div class="clean-drawer-version" id="cleanDrawerVersion">Hark Daily v1.0.33</div>
               <button class="clean-drawer-version-btn" id="cleanDrawerVersionBtn" type="button" aria-label="Check for app updates" title="Check for app updates">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-1.19"/></svg>
                 <span>Check for update</span>
@@ -706,41 +768,52 @@
       </div>
     </div>
 
-    <!-- Board 2: All Stories / Jump to a topic Bottom Sheet -->
-    <div class="clean-stories-backdrop hidden" id="allStoriesSheet" role="dialog" aria-modal="true" aria-label="Jump to a topic">
+    <!-- Board 2: All Stories / Jump to a section Bottom Sheet -->
+    <div class="clean-stories-backdrop hidden" id="allStoriesSheet" role="dialog" aria-modal="true" aria-label="Jump to a section">
       <div class="clean-stories-panel">
         <div class="clean-sheet-handle" aria-hidden="true"></div>
         <div class="clean-stories-head">
           <div>
-            <div class="clean-stories-title">Jump to a topic</div>
-            <div class="clean-stories-sub" id="allStoriesSub">23 stories today · tap to start listening</div>
+            <div class="clean-stories-title">Jump to a section</div>
+            <div class="clean-stories-sub" id="allStoriesSub">Loading stories…</div>
           </div>
-          <button class="clean-glass-circle sm" id="closeAllStoriesBtn" type="button" aria-label="Close stories">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
-          </button>
+          <div class="clean-stories-head-actions">
+            <button class="clean-glass-circle sm glass-control" id="toggleStoriesSearchBtn" type="button" aria-label="Search stories" aria-expanded="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+            </button>
+            <button class="clean-glass-circle sm glass-control" id="closeAllStoriesBtn" type="button" aria-label="Close stories">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+            </button>
+          </div>
         </div>
 
-        <!-- 3-Tab Switcher: Today / Saved / Catch-Up -->
+        <div class="clean-stories-progress-track" aria-hidden="true">
+          <div class="clean-stories-progress-fill" id="allStoriesProgressFill"></div>
+        </div>
+
+        <!-- Collapsible Search Bar -->
+        <div class="clean-stories-search-wrap hidden" id="cleanStoriesSearchWrap">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input type="search" id="cleanStoriesSearch" class="clean-stories-search-input" placeholder="Search stories in this brief…" autocomplete="off">
+        </div>
+
+        <!-- 3-Tab Underline Switcher: Today / Saved / Catch-Up -->
         <div class="clean-sheet-tabs" id="allStoriesTabs" role="tablist" aria-label="Story views">
           <button type="button" class="clean-sheet-tab active" role="tab" aria-selected="true" data-sheet-tab="today">Today</button>
-          <button type="button" class="clean-sheet-tab" role="tab" aria-selected="false" data-sheet-tab="saved">Saved <span class="clean-sheet-tab-count" id="savedStoriesCount">0</span></button>
+          <button type="button" class="clean-sheet-tab" role="tab" aria-selected="false" data-sheet-tab="saved">Saved <span class="clean-sheet-tab-count is-zero" id="savedStoriesCount">0</span></button>
           <button type="button" class="clean-sheet-tab" role="tab" aria-selected="false" data-sheet-tab="catchup">Catch-Up</button>
         </div>
 
         <div id="allStoriesTodayPane">
-          <!-- 2-Column Grid of Topics from Mock -->
-          <div class="clean-topic-grid" id="cleanTopicGrid">
-            <!-- Populated dynamically with star, globe, map pin, chart, tech, sports icons -->
+          <!-- Single-row horizontally scrollable section filter pills -->
+          <div class="clean-topic-grid" id="cleanTopicGrid" role="group" aria-label="Filter by section">
+            <button type="button" class="clean-topic-pill is-selected" id="clearTopicFilterBtn" data-topic="all" aria-pressed="true">All sections</button>
           </div>
           <div class="clean-skip-hint hidden" id="cleanSkipHint" role="status"></div>
 
-          <!-- Searchable All Stories List -->
-          <div class="clean-stories-search-wrap">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-            <input type="search" id="cleanStoriesSearch" class="clean-stories-search-input" placeholder="Search stories in this brief…" autocomplete="off">
-          </div>
-          <div class="clean-stories-list" id="cleanStoriesList">
-            <!-- Story chapters -->
+          <!-- Section-grouped story feed with thumbnails -->
+          <div class="clean-stories-list glass-scroll" id="cleanStoriesList">
+            <!-- Story chapters grouped by section -->
           </div>
         </div>
 
@@ -1387,6 +1460,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/js/vendor/supabase.min.js"></script>
-  <script type="module" src="/js/app.js?v=116"></script>
+  <script type="module" src="/js/app.js?v=117"></script>
 </body>
 </html>

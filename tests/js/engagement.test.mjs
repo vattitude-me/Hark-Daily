@@ -216,6 +216,31 @@ test('index.html and styles.css wire accessible engagement controls with balance
   assert.match(css, /\.clean-deeper-details\[open\]\s*\{[^}]*display:\s*flex/);
 });
 
+test('editorial obsidian glass redesign tokens, controls, and 48-bar waveform are wired', () => {
+  const html = readFileSync(resolve('web/index.html'), 'utf8');
+  const css = readFileSync(resolve('web/css/styles.css'), 'utf8');
+  const playerJs = readFileSync(resolve('web/js/player.js'), 'utf8');
+
+  assert.ok(html.includes('Fraunces') && html.includes('JetBrains+Mono'), 'index.html must load Fraunces and JetBrains Mono');
+  for (const id of [
+    'cleanLiveCaption', 'cleanLiveSpeaker', 'cleanLiveVoiceBars',
+    'cleanDeeperSection', 'cleanDeeperToggleLabel', 'cleanDeeperCloseBtn',
+    'cleanDesktopEditionPill', 'desktopEditionBtn', 'desktopAccountBtn',
+    'cleanLengthCycleBtn', 'clearTopicFilterBtn',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `Missing #${id} in index.html`);
+  }
+  for (const cls of ['.glass-layer-1', '.glass-layer-2', '.glass-sheet', '.glass-rail', '.glass-control', '.glass-play-btn']) {
+    assert.ok(css.includes(cls), `Missing ${cls} in styles.css`);
+  }
+  assert.ok(css.includes('--font-display') && css.includes('--font-mono'), 'styles.css must define display and mono font tokens');
+
+  const heightsMatch = playerJs.match(/setupCleanWaveform\(\)\s*\{[\s\S]*?const heights = \[([^\]]+)\]/);
+  assert.ok(heightsMatch, 'setupCleanWaveform heights array must exist');
+  const barCount = heightsMatch[1].split(',').filter((n) => n.trim().length > 0).length;
+  assert.equal(barCount, 48, 'Waveform scrubber must render 48 acoustic bars');
+});
+
 test('closing specials have null section, survive short preset when targeted, never loop back on Next, and expose share metadata', () => {
   const voice = 'vatzy_reference+mina_reference';
   const rows = [

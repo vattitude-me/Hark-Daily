@@ -172,7 +172,7 @@ function buildSandbox({ fetchImpl }) {
       .replace("'./api.js'", "'./api.mjs'")
       .replace("'../config.js'", "'./config.mjs'")
   );
-  writeFileSync(join(dir, 'player.mjs'), 'export class Player {}; export const posKeyFor = () => ""; export const safeExternalUrl = (u) => u;');
+  writeFileSync(join(dir, 'player.mjs'), 'export class Player {}; export const getDefaultCover = () => "/icons/covers/default.svg"; export const posKeyFor = () => ""; export const safeExternalUrl = (u) => u;');
   writeFileSync(join(dir, 'landing.mjs'), 'export class Landing {};');
   writeFileSync(join(dir, 'pages.mjs'), 'export class SourcesPage {}; export class SettingsPage {}; export class AdminPage {};');
   writeFileSync(join(dir, 'storypack.mjs'), 'export const buildBriefing = () => ({}); export const buildCatchUpBriefing = () => null; export const formatGeneratedPeriod = () => ""; export const isSpecialSegmentId = () => false; export const READY_KEY = "ready"; export const storyKey = () => ""; export const titlesMatch = () => false;');
