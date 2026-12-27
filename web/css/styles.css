@@ -6884,6 +6884,36 @@ body.playing .animate-voice-3 {
   background: radial-gradient(ellipse 75% 55% at 40% 100%, rgba(248, 198, 92, 0.10), transparent 70%);
 }
 
+/* Full-bleed top hero stage dissolving smoothly into the blurred lower color bleed */
+.editorial-hero-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 57dvh;
+  z-index: 0;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center 25%;
+  background-repeat: no-repeat;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 78%, transparent 100%);
+  transition: background-image 0.55s ease, opacity 0.35s ease, height 0.3s ease;
+}
+
+.editorial-hero-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 10, 15, 0.54) 0%, rgba(8, 10, 15, 0.14) 24%, rgba(8, 10, 15, 0) 44%);
+  pointer-events: none;
+}
+
+.clean-shell:has(.clean-deeper-details[open]) .editorial-hero-stage {
+  height: 40dvh;
+  opacity: 0.6;
+}
+
 /* Primary Stage Shell */
 .clean-shell {
   position: relative;
@@ -7042,6 +7072,7 @@ body.playing .animate-voice-3 {
   flex-direction: column;
   justify-content: flex-end;
   position: relative;
+  z-index: 2;
 }
 
 .clean-deck-wrap .clean-card-stack-bg,
@@ -7074,38 +7105,20 @@ body.playing .animate-voice-3 {
 
 .clean-player-card-front .clean-cover-wrap {
   flex: 1 1 0px;
-  min-height: 120px;
-  max-height: 46dvh;
+  min-height: 22dvh;
+  max-height: none;
   height: auto;
   width: 100%;
-  padding: 4px 0 6px;
+  padding: 0;
   background: transparent;
-  border-radius: 18px;
-  overflow: hidden;
+  border-radius: 16px;
+  overflow: visible;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.clean-player-card:has(.clean-deeper-details[open]) .clean-cover-wrap {
-  min-height: 0;
-  max-height: 24dvh;
-}
-
-.clean-player-card-front .clean-cover-img {
-  position: relative;
-  opacity: 1;
-  pointer-events: auto;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: 18px;
-  box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.14);
-  transition: opacity 0.35s ease, transform 0.35s ease;
-}
-
+.clean-player-card-front .clean-cover-img,
 .clean-player-card-front .clean-now-voicing-badge {
   opacity: 0;
   pointer-events: none;
@@ -7508,6 +7521,8 @@ body.playing .animate-voice-3 {
 
 /* Compact 2-Row Obsidian Glass Player Dock */
 .clean-card-bottom-dock {
+  position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 660px;
   margin-inline: auto;
@@ -8253,14 +8268,14 @@ body.playing .animate-voice-3 {
     align-items: center;
   }
 
+  .editorial-hero-stage {
+    height: 58vh;
+  }
+
   .clean-player-card.clean-player-card-front,
   .clean-card-bottom-dock {
     margin-inline: 0;
     max-width: 660px;
-  }
-
-  .clean-player-card-front .clean-cover-wrap {
-    max-height: 48vh;
   }
 
   #allStoriesSheet,
