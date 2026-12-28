@@ -377,6 +377,27 @@ def test_collect_section_skips_fallback_when_primary_has_enough_fresh(monkeypatc
     assert len(picked) == 9
 
 
+def test_pick_unique_deprioritizes_prior_day_stories_and_backfills_only_if_short():
+    from app.topics import pick_unique
+
+    candidates = [
+        Item(title="Yesterday story A", url="https://example.com/a", source_id=0, source_name="S", section="markets"),
+        Item(title="Yesterday story B", url="https://example.com/b", source_id=0, source_name="S", section="markets"),
+        Item(title="Fresh story 1", url="https://example.com/f1", source_id=0, source_name="S", section="markets"),
+        Item(title="Fresh story 2", url="https://example.com/f2", source_id=0, source_name="S", section="markets"),
+    ]
+    res = pick_unique(
+        {"markets": candidates},
+        per_section=3,
+        exclude_urls={"https://example.com/a"},
+        exclude_titles={"yesterday story b"},
+    )
+    titles = [it.title for it in res["markets"]]
+    assert titles[:2] == ["Fresh story 1", "Fresh story 2"]
+    assert len(titles) == 3
+    assert titles[2] in {"Yesterday story A", "Yesterday story B"}
+
+
 
 
 
