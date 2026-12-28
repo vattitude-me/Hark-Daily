@@ -152,12 +152,28 @@ def fallback_source_for(key: str) -> dict | None:
     }
 
 
+_PROMO_URL_RE = re.compile(r"/betting/", re.IGNORECASE)
+_PROMO_TITLE_RE = re.compile(
+    r"(\bpromo\s+code\b|\bbonus\s+bets\b|\bemail\s+press\s+briefing\b|^morning\s+news\s+brief$)",
+    re.IGNORECASE,
+)
+
+
+def _is_promo_or_stub(item: Item) -> bool:
+    """True for betting promos, newsletter blurbs, or meta roundup stubs."""
+    if _PROMO_URL_RE.search(item.url or ""):
+        return True
+    if _PROMO_TITLE_RE.search((item.title or "").strip()):
+        return True
+    return False
+
+
 def top_n(items: list[Item], n: int = DEFAULT_PER_SECTION, max_age: timedelta = MAX_AGE) -> list[Item]:
     """The editor's top ``n``: the feed is already ranked, so keep its order.
 
-    Prioritizes fresh items (newer than max_age), but if the fresh pool has fewer
-    than ``n`` items, backfills from subsequent editorial items in the feed rather
-    than starving the section.
+    Prioritizes fresh items (newer than max_age), skipping betting promos and
+    roundup stubs. If the fresh pool has fewer than ``n`` items, backfills from
+    subsequent editorial items in the feed rather than starving the section.
     """
     now = datetime.now(timezone.utc)
     seen: set[str] = set()
@@ -165,6 +181,8 @@ def top_n(items: list[Item], n: int = DEFAULT_PER_SECTION, max_age: timedelta = 
     stale: list[Item] = []
     for item in items:
         if not item.title or not item.url or item.url in seen or "/player/play/" in item.url:
+            continue
+        if _is_promo_or_stub(item):
             continue
         seen.add(item.url)
         if item.published and (now - item.published) > max_age:
@@ -310,7 +328,13 @@ async def collect_section(client, key: str, limit: int = DEFAULT_PER_SECTION) ->
         log.warning("%s · %s primary source failed: %s", provider, key, e)
 
     fallback = fallback_source_for(key)
-    if fallback and len(items) < limit:
+    now = datetime.now(timezone.utc)
+    fresh_count = sum(
+        1 for it in items
+        if it.title and it.url and "/player/play/" not in it.url and not _is_promo_or_stub(it)
+        and (not it.published or (now - it.published) <= MAX_AGE)
+    )
+    if fallback and fresh_count < min(limit, 8):
         try:
             extra = await fetch_source(client, fallback)
             items = items + extra

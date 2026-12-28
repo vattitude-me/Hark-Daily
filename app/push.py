@@ -64,6 +64,10 @@ def send(cfg: Config, subscriptions: list[dict], title: str, body: str, url: str
         if not is_safe_push_endpoint(endpoint):
             log.warning("Skipping untrusted or malformed push endpoint: %s", endpoint)
             continue
+        p256dh = (sub.get("p256dh") or "").strip()
+        if not p256dh or len(p256dh) > 120:
+            log.warning("Skipping malformed push subscription (invalid p256dh length=%d): %s", len(p256dh), endpoint)
+            continue
         try:
             webpush(
                 subscription_info={"endpoint": endpoint, "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]}},

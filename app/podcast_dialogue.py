@@ -1130,6 +1130,9 @@ def generate_section_dialogues(
                         break
                     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
                         log.warning("Batched story dialogue %s (%s) attempt %d failed: %s", provider, model, attempt + 1, exc)
+                        if provider == "AntigravityCLI" and attempt == 0 and "empty conversation id" in str(exc).lower():
+                            sleep(2.0)
+                            continue
                         break
                 if entries_by_id:
                     break
