@@ -1240,6 +1240,65 @@ def test_generate_section_dialogues_batches_in_one_call_and_isolates_fallback(cf
     assert len(cached_out) == 3
 
 
+def test_generate_section_dialogues_retries_agy_on_empty_conversation_id(cfg, monkeypatch):
+    monkeypatch.setattr(podcast, "_agy_bin", lambda: "/usr/local/bin/agy")
+    monkeypatch.setattr(
+        "app.podcast_dialogue.select_story_format",
+        lambda section, rank, sober=False, previous_format=None: ("lead_takeaway", "Format lead takeaway"),
+    )
+
+    stories = [
+        {
+            "id": "retry-1",
+            "section": "top",
+            "rank": 1,
+            "title": "Shopify posts higher quarterly revenue on merchant growth",
+            "source": "Reuters",
+            "summary": "Shopify reported higher quarterly revenue as more merchants joined its platform.",
+        },
+        {
+            "id": "retry-2",
+            "section": "top",
+            "rank": 2,
+            "title": "Nokia expands fifth generation network gear deal in Canada",
+            "source": "Bloomberg",
+            "summary": "Nokia signed a multi year agreement to supply telecom equipment across Canada.",
+        },
+    ]
+
+    attempts: list[str] = []
+    sleeps: list[float] = []
+
+    def fake_generate(client, *, model, url, token, provider, messages, **kwargs):
+        attempts.append(provider)
+        if len(attempts) == 1:
+            raise RuntimeError("agy CLI failed: error: failed to start conversation: backend returned an empty conversation id")
+        return json.dumps({
+            "retry-1": {
+                "summary": "Shopify grew quarterly revenue as new merchants joined the platform.",
+                "turns": [
+                    {"speaker": "a", "purpose": "lead", "fact_refs": ["F1"], "text": "Shopify posted stronger quarterly revenue this quarter as thousands of new merchants joined the platform."},
+                    {"speaker": "b", "purpose": "takeaway", "fact_refs": ["F2"], "text": "That steady merchant growth keeps their e-commerce momentum moving nicely forward right now."},
+                ],
+            },
+            "retry-2": {
+                "summary": "Nokia expanded its Canadian telecom network equipment deal.",
+                "turns": [
+                    {"speaker": "b", "purpose": "lead", "fact_refs": ["F1"], "text": "Nokia expanded its multi year telecom network equipment agreement across Canada today."},
+                    {"speaker": "a", "purpose": "takeaway", "fact_refs": ["F2"], "text": "Telecom carriers are locking in major multi year hardware upgrades across regions."},
+                ],
+            },
+        })
+
+    monkeypatch.setattr("app.llm.generate_chat_text", fake_generate)
+    c = dataclasses.replace(cfg, agy_enabled=True, agy_model="gemini-helium-low")
+    out = podcast.generate_section_dialogues(c, stories, HOSTS, sleep=sleeps.append)
+
+    assert len(out) == 2
+    assert attempts == ["AntigravityCLI", "AntigravityCLI"]
+    assert sleeps == [2.0]
+
+
 def test_topic_voice_modulation_adapts_by_section_when_enabled(tmp_path, monkeypatch):
     from unittest.mock import patch
     from app.config import Config

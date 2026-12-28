@@ -181,7 +181,7 @@ def test_build_forces_the_notes_along_with_the_stories(cfg, store, monkeypatch):
     cfg = dataclasses.replace(cfg, voice_url="http://voice.test")
     seen: dict = {}
 
-    async def fake_pack(per_section=5, sections=None, max_words=60):
+    async def fake_pack(per_section=5, sections=None, max_words=60, **kwargs):
         return []
 
     async def fake_notes(*args, **kwargs):
@@ -202,7 +202,7 @@ SCRIPT = {"id": "a", "section": "top", "rank": 1, "title": "Rate held steady",
 
 
 def _one_story(monkeypatch, seconds: float = 3.0):
-    async def fake_pack(per_section=5, sections=None, max_words=60):
+    async def fake_pack(per_section=5, sections=None, max_words=60, **kwargs):
         return [SCRIPT]
 
     async def fake_synthesise(client, base, text, voice, *args, **kwargs):
@@ -232,7 +232,7 @@ def test_a_forced_re_render_takes_the_day_off_the_air_first(cfg, store, monkeypa
     storypack.mark_ready(store, day=DAY, voice="him_reference", clips=35, notes=len(NOTES))
     assert storypack.ready(store, day=DAY, voice="him_reference")
 
-    async def fake_pack(per_section=5, sections=None, max_words=60):
+    async def fake_pack(per_section=5, sections=None, max_words=60, **kwargs):
         return [SCRIPT]
 
     async def broken(client, base, text, voice, *args, **kwargs):
@@ -361,7 +361,7 @@ def test_a_failed_morning_keeps_yesterday(cfg, store, monkeypatch):
     for voice in cfg.story_voices:
         _old_day(store, YESTERDAY, voice)
 
-    async def fake_pack(per_section=5, sections=None, max_words=60):
+    async def fake_pack(per_section=5, sections=None, max_words=60, **kwargs):
         return [SCRIPT]
 
     async def broken(client, base, text, voice, *args, **kwargs):
@@ -504,7 +504,7 @@ def test_rerun_does_not_overwrite_active_audio_files_in_place(cfg, store, monkey
     cfg = dataclasses.replace(cfg, voice_url="http://voice.test")
 
     # 1. Morning run with audio A
-    async def fake_pack(per_section=5, sections=None, max_words=60):
+    async def fake_pack(per_section=5, sections=None, max_words=60, **kwargs):
         return [SCRIPT]
 
     async def synth_a(client, base, text, voice, *args, **kwargs):
@@ -538,7 +538,7 @@ def test_voice_scripts_defers_db_insert_until_all_clips_finish(cfg, store, monke
     script1 = {**SCRIPT, "id": "1", "rank": 1}
     script2 = {**SCRIPT, "id": "2", "rank": 2, "title": "Second story"}
 
-    async def fake_pack(per_section=5, sections=None, max_words=60):
+    async def fake_pack(per_section=5, sections=None, max_words=60, **kwargs):
         return [script1, script2]
 
     count = 0

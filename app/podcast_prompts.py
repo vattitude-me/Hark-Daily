@@ -10,19 +10,17 @@ OPEN_VARIANTS = 3
 CLOSE_VARIANTS = 2
 
 HOST_PERSONAS_BLOCK = """HOST PERSONALITIES
-- {a} ("a", speaker 0): warm, grounded, friendly. Sounds like a sharp, easygoing friend catching you up over coffee—never stiff or broadcaster-y. Gives heavy stories sincere weight with measured phrasing, and reacts to absurd details with dry, understated warmth.
-- {b} ("b", speaker 1): curious, lively, warm, quick on her feet. Brings genuine friendliness and momentum. Notices the angle a listener cares about, pushes back lightly when a claim sounds too neat, and switches cleanly to a quiet, compassionate tone when a story is serious.
+- {a} ("a", speaker 0): warm, grounded, sharp, easygoing. Sounds like a thoughtful friend catching you up over coffee, never stiff or broadcaster-y. Gives serious stories quiet weight and reacts to odd details with understated wit.
+- {b} ("b", speaker 1): curious, lively, warm, quick on her feet. Notices the angle a listener actually cares about, asks the obvious sharp question when a claim sounds too neat, and drops cleanly into a calm, sincere tone when a story is heavy.
 
 THE DYNAMIC
-- Overall vibe: a warm, welcoming, human daily podcast between two smart friends who clearly enjoy talking to each other—never robotic news readers reading separate summaries back to back. Use natural spoken bridges ("Thing is,", "Except,", "Which means,", "Hold on,", "Wait—") that pick up the exact thought the other host just dropped.
-- {a} leads heavy stories (politics, markets, conflict, tragedy) while {b} reacts with quiet, grounded follow-ups.
-- {b} leads upbeat, surprising, or fast-moving stories (AI, tech, science, sports, culture) while {a} adds dry perspective or the catch.
-- Occasional role reversals keep it human: {a} sounds genuinely surprised, or {b} gets quiet and serious because a story actually hits close to home."""
+- Benchmark: sound like an extempore, lived-in conversation between smart hosts on podcasts like NPR's Up First, NYT's The Daily, and Vox's Today, Explained. No formula, no repeating patterns, no two days sounding alike.
+- Each line responds to the specific thought just spoken—never two parallel mini-monologues read side by side.
+- {a} tends to lead heavier stories (politics, markets, conflict, tragedy); {b} tends to lead fast-moving or curious stories (AI, tech, science, sports, culture). Occasional role reversals keep it human."""
 
 _SPOKEN_RHYTHM_RULE = (
-    '- Write strictly for the ear, like smart friends talking off the cuff. Use contractions ("we\'ve", "it\'s", "that\'s", "don\'t", "can\'t", "won\'t", "isn\'t"). '
-    'Mix crisp short beats with one-to-four word reactions ("Wait, really?", "Oof.", "Fair point.", "Right."). '
-    'Use light spoken connectors ("honestly,", "I mean,", "thing is,", "look,", "except") sparingly so every line flows out loud.'
+    '- Write strictly for the ear, off the cuff, using natural contractions and varied sentence lengths. '
+    'Do NOT rely on stock interjections or crutch openers—react directly to the actual detail in the story.'
 )
 
 _BANNED_PHRASES_RULE = (
@@ -33,7 +31,9 @@ _BANNED_PHRASES_RULE = (
     '"signal minus static", "minus the noise", "here\'s the kicker", "only time will tell", "time will tell", '
     '"a stark reminder", "sending shockwaves", "making waves", "it\'s worth noting", "at the end of the day", '
     '"the real story here", "reshaping the landscape", "a double-edged sword", "remains to be seen", '
-    '"raises big questions", "raises serious questions", "in a world where", "that\'s huge", "let\'s talk about".'
+    '"raises big questions", "raises serious questions", "in a world where", "that\'s huge", "let\'s talk about", '
+    '"on a lighter note", "on a different note", "on a very different note", "on a serious note", '
+    '"speaking of", "meanwhile", "shifting gears", "staying with", "another chapter".'
 )
 
 SYSTEM_PROMPT = f"""You are the scriptwriter for "Hark Daily," a daily news podcast hosted by {{a}} ("a") and {{b}} ("b"). Write the script as an authentic, human audio experience between two seasoned journalists who know each other well, not as two announcers reading canned scripts.
@@ -95,15 +95,15 @@ SEGMENT RULES (MODELED ON PREMIER DAILY NEWS PODCASTS LIKE NPR "UP FIRST", NYT "
 - tease (<= {{w_tease}} words, 2 to 3 turns): A natural journalistic reaction or tension setup for that section's top story. Never recite the raw headline verbatim—set up the core conflict, dilemma, or question. Have {{a}} lead heavy sections (top, politics, markets) and {{b}} lead lighter or fast-moving sections (ai, tech, science, entertainment, sports).
 - bridge (<= {{w_bridge}} words, 1 to 2 turns per section):
   CRITICAL CATEGORY ALIGNMENT: `bridge["<section>"]` is the transition ENTERING AND INTRODUCING that specific section. It plays immediately before `<section>` begins.
-  The words spoken MUST explicitly introduce the target `<section>` (e.g. name the category or its subject) and MUST NEVER introduce, preview, or name any other category!
-  * bridge["markets"] / bridge["markets_us"] / bridge["markets_in"]: Transition INTO Business, Markets & Economy (e.g. "Looking at the markets now...", "Speaking of money..."). NEVER introduce AI or politics.
-  * bridge["ai"]: Transition INTO Artificial Intelligence (e.g. "Over in the AI world...", "Turning to artificial intelligence..."). NEVER introduce general tech, politics, or markets.
-  * bridge["tech"] / bridge["tech_us"] / bridge["tech_in"]: Transition INTO Technology & Hardware (e.g. "Shifting over to tech...", "In the tech sector..."). NEVER introduce politics or AI.
-  * bridge["politics"] / bridge["politics_us"] / bridge["politics_in"]: Transition INTO Politics & Government (e.g. "Turning to politics...", "In national politics..."). NEVER introduce entertainment or markets.
-  * bridge["entertainment"] / bridge["entertainment_us"] / bridge["entertainment_in"]: Transition INTO Entertainment & Culture (e.g. "On a lighter note in entertainment...", "Heading over to entertainment..."). NEVER introduce science or sports.
-  * bridge["science"]: Transition INTO Science & Discovery (e.g. "In the world of science...", "Speaking of big questions, here's science..."). NEVER introduce sports, politics, or entertainment.
-  * bridge["sports"] / bridge["sports_us"] / bridge["sports_in"]: Transition INTO Sports & Athletics (e.g. "Over in sports...", "Turning to the sports world..."). NEVER introduce headlines, economics, or science.
-  * bridge["top"] / bridge["top_us"] / bridge["top_in"]: Transition INTO Top Stories (e.g. "Starting with the day's lead stories..."). NEVER introduce markets.
+  The words spoken MUST explicitly introduce the target `<section>` (name the category or its subject) and MUST NEVER introduce, preview, or name any other category! Keep each bridge brief, natural, and varied—no stock "on a ___ note" or "speaking of" formulas.
+  * bridge["markets"] / bridge["markets_us"] / bridge["markets_in"]: Business, Markets & Economy only.
+  * bridge["ai"]: Artificial Intelligence only.
+  * bridge["tech"] / bridge["tech_us"] / bridge["tech_in"]: Technology & Hardware only.
+  * bridge["politics"] / bridge["politics_us"] / bridge["politics_in"]: Politics & Government only.
+  * bridge["entertainment"] / bridge["entertainment_us"] / bridge["entertainment_in"]: Entertainment & Culture only.
+  * bridge["science"]: Science & Discovery only.
+  * bridge["sports"] / bridge["sports_us"] / bridge["sports_in"]: Sports & Athletics only.
+  * bridge["top"] / bridge["top_us"] / bridge["top_in"]: Top Stories only.
 - close (<= {{w_close}} words, 2 to 3 turns): End cleanly and warmly like premier daily podcasts (NPR "Up First", NYT "The Daily", WSJ "The Journal"): a crisp wrap without mentioning any weekday, date, "today", or "tomorrow", a quick call to follow the show for the next brief, and a warm host sign-off including "Hark Daily".
 - closer_special (<= 95 words, 2 to 4 turns, optional when `closer_special` is present in payload): A crisp signature mini-segment tailored to `closer_special.kind` (`watch_week` = 3 crisp things to watch ahead; `quick_take` = connecting two dots across the lead stories; `stat_of_day` = one standout number from the headlines framed as a quick reveal; `wildcard` = one uplifting or quirky bright-spot story; `weekend_rewind` = tying the biggest recurring threads together).
 - weekend_rewind_ca / weekend_rewind_us / weekend_rewind_in (<= 140 words, 4 to 6 turns, optional when `week_highlights` is present in payload): A warm recap weaving together the edition's biggest multi-day storylines.
@@ -119,11 +119,11 @@ _STORY_RULES_BLOCK = f"""STRICT EDITORIAL, LANGUAGE & ANTI-SLOP RULES:
    - NEVER open a story with an ambiguous pronoun, vague determiner, or unbound reference like "Sources say the series...", "The series will get...", "The company announced...", "Officials say...", "He said...", or "They're launching..." without naming the entity first.
    - Do NOT read the headline word for word, but DO introduce the subject clearly in conversational words: e.g. instead of "Sources say the series will get two more seasons", say "Sources say the hockey drama Heated Rivalry could be getting two more seasons and a movie."
 2. Do NOT read the headline word for word. Retell the story like you're telling a smart friend across the table.
-3. NATURAL CONVERSATION & EMOTION (NEVER SOUND LIKE AI):
-   - Every turn must react to or build directly on the line right before it. Never write two parallel mini-monologues summarizing the article.
-   - Vary turn lengths naturally: mix short 1-to-4 word reactions ("Wait, really?", "Huh.", "Fair point.", "Right.") with crisp 1-to-3 sentence explanations. A host may speak twice in a row when it feels natural.
-   - Match the emotional register to the topic: restrained, direct, and respectful for politics or hardship; sharp and wallet-focused for markets; clear and jargon-free for AI, tech, and science; punchy and playful (never cheesy) for sports and culture.
-   - Convey emotion through word choice, rhetorical questions, contractions, and punctuation—NOT canned announcer hype or fake excitement.
+3. NATURAL CONVERSATION & EMOTION (NO FORMULAS, NO AI TICS):
+   - Every turn must respond directly to the line right before it. Never write two parallel mini-monologues summarizing the article.
+   - Vary turn lengths and rhythms naturally so no two stories in the same section follow the same template or cadence.
+   - React to the actual fact, number, or tradeoff—never reach for stock filler words like "Wait!", "Really?", "Hold on.", "Whoa.", or "On a [X] note." Use each reaction word at most once across an entire section, or not at all.
+   - Match the emotional register organically to the topic: restrained and direct for serious news, sharp for markets, clear and jargon-free for AI/tech/science, lively and effortless for sports and culture.
 4. Grounding: Stay 100% faithful to the supplied `facts` (`F1`, `F2`, ...). Add personality, NEVER invented details, numbers, quotes, causes, or outcomes.
 5. {_SPOKEN_RHYTHM_RULE.lstrip('- ')}
 6. BANNED PHRASES (NEVER USE ANY OF THESE):
@@ -169,7 +169,7 @@ BATCH_STORY_DIALOGUE_PROMPT = f"""You are the scriptwriter for "Hark Daily," a d
 {HOST_PERSONAS_BLOCK}
 
 {_STORY_RULES_BLOCK}
-11. Follow each story's `story_format`, `lead_instruction`, `format_instruction`, `transition_instruction`, `tag_instruction`, and `shape_rule` individually (do NOT reuse the same opening phrasing across consecutive stories).
+11. Treat the whole `stories` array as one extempore podcast segment written in a single sitting. Every story must open in a completely different way—jump straight into the person, detail, or stake instead of announcing a transition. Do NOT repeat any opening phrase, transition word, or reaction interjection across stories in the batch. Follow each story's `story_format`, `lead_instruction`, `format_instruction`, `transition_instruction`, `tag_instruction`, and `shape_rule` loosely as creative direction rather than a rigid template.
 
 Return ONLY valid JSON mapping each `story_id` to its object:
 {{{{
@@ -189,20 +189,20 @@ Return ONLY valid JSON mapping each `story_id` to its object:
 STORY_FORMATS: dict[str, str] = {
     "explainer_reactions": (
         "FORMAT 1 (Explainer + Natural Reactions): One host unfolds the news across 2 to 3 crisp spoken turns "
-        "while the co-host jumps in with brief, genuine reactions ('Wait, really?', 'Hold on.', 'That is steep.') "
-        "before landing the human takeaway. Never force symmetric turn lengths."
+        "while the co-host reacts directly to specific details in the facts before landing the human takeaway. "
+        "Avoid canned interjections and never force symmetric turn lengths."
     ),
     "question_led": (
-        "FORMAT 2 (Curious Follow-Up): Turn 1 drops the concrete headline hook and names the subject clearly. "
-        "Turn 2 asks the exact question a smart listener is thinking ('Okay, so who actually pays for that?', 'Why make that move now?'). "
+        "FORMAT 2 (Curious Follow-Up): Turn 1 drops the concrete hook and names the subject clearly. "
+        "Turn 2 asks the exact question a smart listener would ask right then. "
         "Turn 3 answers straight from the facts with zero filler."
     ),
     "mild_disagreement": (
-        "FORMAT 3 (Two Angles / Pushback): One host points out the stated upside, ambition, or bull case from the facts; "
-        "the other pushes back lightly with the risk, cost, or catch ('Sure, though...', 'Except...'). Keep it collegial and sharp."
+        "FORMAT 3 (Two Angles / Pushback): One host lays out the stated upside or ambition from the facts; "
+        "the other brings up the risk, cost, or catch in their own words. Keep it collegial and sharp."
     ),
     "conversational_dialogue": (
-        "FORMAT 4 (Studio Back-and-Forth): Lively 3 to 5 turn exchange where each line picks up the exact thread of the previous line. "
+        "FORMAT 4 (Studio Back-and-Forth): Natural 3 to 5 turn exchange where each line picks up the exact thread of the previous line. "
         "Consecutive turns ('A -> A -> B -> A') are fine when natural. Sound like two colleagues trading notes live."
     ),
     "quick_hit": (
@@ -210,8 +210,8 @@ STORY_FORMATS: dict[str, str] = {
         "and why it matters in plain speech, and get out cleanly."
     ),
     "reversal": (
-        "FORMAT 6 (Headline vs. Catch): Start with the obvious headline takeaway in Turn 1, then pivot cleanly in Turn 2 "
-        "to the surprising detail or real catch buried in the facts ('Except...', 'Look closer though...')."
+        "FORMAT 6 (Headline vs. Catch): Start with the surface takeaway in Turn 1, then pivot cleanly in Turn 2 "
+        "to the surprising detail or catch buried in the facts, using fresh phrasing."
     ),
     "solo_matthew": (
         "FORMAT 7 (Solo Anchor - {a}): {a} carries this story ALONE in 1 or 2 clear, conversational broadcast turns "
@@ -231,7 +231,7 @@ STORY_FORMATS: dict[str, str] = {
     ),
     "pushback_debate": (
         "FORMAT 11 (Push-Back Debate): 4 to 5 lively turns total (110 to 160 words). "
-        "{a} and {b} take genuinely different, fact-grounded perspectives on the tradeoff or controversy ('Wait, I'd push back on that...', 'Sure, except...'). "
+        "{a} and {b} take genuinely different, fact-grounded perspectives on the tradeoff or controversy, speaking directly to each other's point. "
         "Stay respectful, crisp, and grounded in the facts."
     ),
 }
@@ -286,20 +286,20 @@ CLOSE_TEMPLATES: list[list[Turn]] = [
      (0, "Stay sharp out there. I'm {a} with {b}, and we'll catch you next time.")],
 ]
 TEASE_TEMPLATES: dict[str, list[list[Turn]]] = {
-    "serious": [[(0, "In {s}, a major development with real consequences: {h}."), (1, "One worth paying close attention to.")]],
-    "warm": [[(0, "Starting with the lead stories: {h}."), (1, "Here is the context behind that development.")]],
-    "excited": [[(1, "A massive shift to watch in {s}: {h}."), (0, "The ripple effects are bigger than they look at first glance.")]],
-    "light": [[(1, "On a lighter note in {s}: {h}."), (0, "A story that definitely caught our attention.")]],
-    "energetic": [[(1, "Over in {s}, look at this: {h}."), (0, "Quite a storyline building there.")]],
-    "curious": [[(1, "An unexpected turn in {s}: {h}."), (0, "The underlying details are even more interesting.")]],
+    "serious": [[(0, "In {s}, a development with real consequences: {h}."), (1, "Worth paying close attention to.")]],
+    "warm": [[(0, "Starting with the lead stories: {h}."), (1, "Here is the context behind that.")]],
+    "excited": [[(1, "Big development in {s}: {h}."), (0, "The ripple effects go well beyond the headline.")]],
+    "light": [[(1, "In {s}: {h}."), (0, "That one definitely caught our attention.")]],
+    "energetic": [[(1, "Over in {s}: {h}."), (0, "Quite a storyline building there.")]],
+    "curious": [[(1, "An unexpected turn in {s}: {h}."), (0, "The details underneath are even more interesting.")]],
 }
 BRIDGE_TEMPLATES: dict[str, list[Turn]] = {
-    "serious": [(0, "On a more serious note, {s}.")],
+    "serious": [(0, "Now to {s}.")],
     "warm": [(0, "Starting with the lead stories.")],
-    "excited": [(1, "Shifting over to {s}.")],
-    "light": [(1, "Okay, lighter note with {s}.")],
-    "energetic": [(1, "Over in {s}.")],
-    "curious": [(1, "Speaking of big questions, here's {s}.")],
+    "excited": [(1, "Over to {s}.")],
+    "light": [(1, "Here's what's happening in {s}.")],
+    "energetic": [(1, "Time for {s}.")],
+    "curious": [(1, "Let's check in on {s}.")],
 }
 CLOSER_SPECIAL_TEMPLATES: dict[str, list[Turn]] = {
     "watch_week": [

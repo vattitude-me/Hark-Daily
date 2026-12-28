@@ -50,7 +50,7 @@ from .tts.text import voice_normalize
 
 log = logging.getLogger(__name__)
 
-STORY_DIALOGUE_VERSION = "v4"
+STORY_DIALOGUE_VERSION = "v5"
 PURPOSE_PAUSES: dict[str, float] = {
     "lead": 0.44,
     "question": 0.56,
@@ -710,8 +710,8 @@ def _build_transition_instruction(brief: dict, prev_title: str, prev_lead: str, 
     if prev_title:
         return (
             f"Transition: The previous story in this section was '{prev_title[:90]}'. "
-            "Begin Turn 1 with a subtle thematic link, a brief reaction pivot, or a natural conversational shift "
-            "('Speaking of money...', 'On a very different note...', 'Meanwhile,'). Do NOT overuse 'Next up', 'Moving on', or 'Turn now to'."
+            "Do NOT use a stock transition formula (no 'On a different note', 'Speaking of', 'Meanwhile', 'Next up', or 'Moving on'). "
+            "Just open straight into this story's concrete subject, action, or surprising detail, like a real podcast host moving effortlessly to the next item."
         )
     return "Transition: Begin Turn 1 directly with the news hook without repeating 'Next up', 'Moving on', or 'Turn now to'."
 
@@ -835,8 +835,7 @@ def _prepare_story_context(
     if prior_match:
         transition_instruction += (
             f"\nMULTI-DAY CONTINUITY: This follows earlier Hark Daily coverage ('{prior_match['title'][:100]}'). "
-            "Acknowledge that continuity naturally (e.g. 'Following up on...', 'Another chapter in...') "
-            "without using temporal words like 'yesterday' or 'last night'."
+            "Acknowledge that continuity naturally in your own words without stock phrasing or temporal words like 'yesterday' or 'last night'."
         )
     shape_instruction = _dialogue_shape_instruction(fmt_key, hosts, lead_speaker, co_speaker)
     user_payload = {
@@ -938,7 +937,7 @@ def generate_story_dialogue(
                 try:
                     content = llm.generate_chat_text(
                         client, model=model, url=url, token=token, provider=provider,
-                        messages=messages, temperature=0.62 if attempt == 0 else 0.30,
+                        messages=messages, temperature=0.78 if attempt == 0 else 0.45,
                         max_tokens=1100, cli_timeout=45.0, bin_lookup=_resolve_agy_bin,
                         on_rate_limit=lambda resp: max(llm.retry_after(resp), 3.0),
                     )
@@ -1113,7 +1112,7 @@ def generate_section_dialogues(
                     try:
                         raw = llm.generate_chat_text(
                             client, model=model, url=url, token=token, provider=provider,
-                            messages=messages, temperature=0.62 if attempt == 0 else 0.30,
+                            messages=messages, temperature=0.78 if attempt == 0 else 0.45,
                             max_tokens=min(4800, 950 * len(chunk)),
                             cli_timeout=max(60.0, min(150.0, 25.0 * len(chunk))),
                             bin_lookup=_resolve_agy_bin,
@@ -1130,6 +1129,9 @@ def generate_section_dialogues(
                         break
                     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
                         log.warning("Batched story dialogue %s (%s) attempt %d failed: %s", provider, model, attempt + 1, exc)
+                        if provider == "AntigravityCLI" and attempt == 0 and "empty conversation id" in str(exc).lower():
+                            sleep(2.0)
+                            continue
                         break
                 if entries_by_id:
                     break

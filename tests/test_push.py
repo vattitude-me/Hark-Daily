@@ -28,3 +28,16 @@ def test_untrusted_push_endpoints_are_rejected(cfg, monkeypatch):
     sent, gone = push.send(cfg, untrusted, "t", "b")
     assert sent == 0
     assert len(called) == 0
+
+
+def test_malformed_p256dh_subscriptions_are_skipped(cfg, monkeypatch):
+    called = []
+    monkeypatch.setattr(push, "webpush", lambda **kw: called.append(kw))
+
+    bad = [
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/empty", "p256dh": "", "auth": "a"},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/oversized", "p256dh": "x" * 600, "auth": "a"},
+    ]
+    sent, gone = push.send(cfg, bad, "t", "b")
+    assert (sent, gone) == (0, [])
+    assert len(called) == 0

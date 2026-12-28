@@ -435,11 +435,14 @@ async def build(
 
     if not sections and edition:
         sections = topics.sections_for_editions(edition)
-    scripts = (
-        await topics.build_pack(per_section=per_section, sections=sections, edition=edition)
-        if edition is not None
-        else await topics.build_pack(per_section=per_section, sections=sections)
-    )
+    prior_urls, prior_titles = fetch_recent_story_keys(store, day, lookback_days=2)
+    pack_kwargs: dict[str, Any] = {"per_section": per_section, "sections": sections}
+    if edition is not None:
+        pack_kwargs["edition"] = edition
+    if prior_urls or prior_titles:
+        pack_kwargs["exclude_urls"] = prior_urls
+        pack_kwargs["exclude_titles"] = prior_titles
+    scripts = await topics.build_pack(**pack_kwargs)
     scripts = backfill_from_existing(scripts, store, day=day, per_section=per_section, sections=sections)
     log.info("Voicing %d stories for %s as %s", len(scripts), day, ", ".join(voices))
 
@@ -528,6 +531,31 @@ def story_audio_path(day: str, section: str, rank: int | str, voice: str, audio:
 
 
 _OPTIONAL_STORY_COLS = ("marks", "deeper", "story_format")
+
+
+def fetch_recent_story_keys(store, day: str, lookback_days: int = 2) -> tuple[set[str], set[str]]:
+    """Return (bare_urls, plain_titles) published in the previous ``lookback_days`` days."""
+    try:
+        from datetime import date as _date, timedelta
+
+        cutoff = (_date.fromisoformat(str(day)) - timedelta(days=lookback_days)).isoformat()
+        rows = store.select("story_audio", {"date": f"lt.{day}", "select": "date,url,title"})
+        urls: set[str] = set()
+        titles: set[str] = set()
+        for r in rows:
+            d = str(r.get("date") or "")
+            if d < cutoff:
+                continue
+            u = topics.bare_url(r.get("url"))
+            t = topics.plain_title(r.get("title"))
+            if u:
+                urls.add(u)
+            if t:
+                titles.add(t)
+        return urls, titles
+    except Exception as exc:
+        log.warning("Could not fetch recent story keys for cross-day dedup: %s", exc)
+        return set(), set()
 
 
 def fetch_recent_headlines(store, day: str, lookback_days: int = 2, limit: int = 25) -> list[dict]:

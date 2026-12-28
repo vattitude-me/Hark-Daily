@@ -152,12 +152,28 @@ def fallback_source_for(key: str) -> dict | None:
     }
 
 
+_PROMO_URL_RE = re.compile(r"/betting/", re.IGNORECASE)
+_PROMO_TITLE_RE = re.compile(
+    r"(\bpromo\s+code\b|\bbonus\s+bets\b|\bemail\s+press\s+briefing\b|^morning\s+news\s+brief$)",
+    re.IGNORECASE,
+)
+
+
+def _is_promo_or_stub(item: Item) -> bool:
+    """True for betting promos, newsletter blurbs, or meta roundup stubs."""
+    if _PROMO_URL_RE.search(item.url or ""):
+        return True
+    if _PROMO_TITLE_RE.search((item.title or "").strip()):
+        return True
+    return False
+
+
 def top_n(items: list[Item], n: int = DEFAULT_PER_SECTION, max_age: timedelta = MAX_AGE) -> list[Item]:
     """The editor's top ``n``: the feed is already ranked, so keep its order.
 
-    Prioritizes fresh items (newer than max_age), but if the fresh pool has fewer
-    than ``n`` items, backfills from subsequent editorial items in the feed rather
-    than starving the section.
+    Prioritizes fresh items (newer than max_age), skipping betting promos and
+    roundup stubs. If the fresh pool has fewer than ``n`` items, backfills from
+    subsequent editorial items in the feed rather than starving the section.
     """
     now = datetime.now(timezone.utc)
     seen: set[str] = set()
@@ -165,6 +181,8 @@ def top_n(items: list[Item], n: int = DEFAULT_PER_SECTION, max_age: timedelta = 
     stale: list[Item] = []
     for item in items:
         if not item.title or not item.url or item.url in seen or "/player/play/" in item.url:
+            continue
+        if _is_promo_or_stub(item):
             continue
         seen.add(item.url)
         if item.published and (now - item.published) > max_age:
@@ -227,7 +245,9 @@ def is_same_story(toks_a: set[str], toks_b: set[str]) -> bool:
 
 def pick_unique(picked: dict[str, list[Item]],
                 per_section: int = DEFAULT_PER_SECTION,
-                max_same_topic: int = 2) -> dict[str, list[Item]]:
+                max_same_topic: int = 2,
+                exclude_urls: set[str] | None = None,
+                exclude_titles: set[str] | None = None) -> dict[str, list[Item]]:
     """Each story is told once, in the first section that carries it.
 
     A provider can run the same article in more than one feed, or different outlets can report
@@ -236,28 +256,36 @@ def pick_unique(picked: dict[str, list[Item]],
     its next distinct candidate. Two entries count as the same story when their links or titles
     agree, or when their substantive entity tokens exhibit high semantic overlap (is_same_story).
 
-    Within a single section, caps the number of stories sharing the same event cluster (>= 2 shared
-    substantive subject words, e.g. 'nvidia' + 'huang' or 'nvidia' + 'china') at `max_same_topic`
-    whenever the feed has other distinct stories available to fill the remaining slots.
+    When ``exclude_urls`` / ``exclude_titles`` are provided (e.g. prior days' stories), unseen
+    candidates are always preferred first and prior-day items are only used as backfill if a
+    section runs short. Within a single section, caps stories sharing the same event cluster
+    (>= 2 shared substantive subject words) at ``max_same_topic`` whenever distinct stories exist.
     """
+    prior_urls = {bare_url(u) for u in (exclude_urls or ()) if u}
+    prior_titles = {plain_title(t) for t in (exclude_titles or ()) if t}
     urls: set[str] = set()
     titles: set[str] = set()
     all_chosen_tokens: list[set[str]] = []
     out: dict[str, list[Item]] = {}
     for key, items in picked.items():
         chosen: list[Item] = []
-        deferred: list[Item] = []
+        deferred_cluster: list[Item] = []
+        deferred_prior: list[Item] = []
         chosen_tokens: list[set[str]] = []
 
-        def _try_accept(item: Item, *, allow_cluster: bool) -> bool:
+        def _try_accept(item: Item, *, allow_cluster: bool, allow_prior: bool) -> bool:
             url, title = bare_url(item.url), plain_title(item.title)
             if url in urls or (title and title in titles):
+                return False
+            is_prior = (url in prior_urls) or (bool(title) and title in prior_titles)
+            if is_prior and not allow_prior:
+                deferred_prior.append(item)
                 return False
             toks = _subject_tokens(item)
             if any(is_same_story(toks, prev) for prev in all_chosen_tokens):
                 return False
             if not allow_cluster and sum(1 for prev in chosen_tokens if len(toks & prev) >= 2) >= max_same_topic:
-                deferred.append(item)
+                deferred_cluster.append(item)
                 return False
             urls.add(url)
             if title:
@@ -268,14 +296,19 @@ def pick_unique(picked: dict[str, list[Item]],
             return True
 
         for item in items:
-            _try_accept(item, allow_cluster=False)
+            _try_accept(item, allow_cluster=False, allow_prior=False)
             if len(chosen) == per_section:
                 break
-        # If the feed did not have enough distinct stories, backfill from deferred items
-        for item in deferred:
+        # Backfill unseen stories that exceeded the intra-section cluster cap
+        for item in deferred_cluster:
             if len(chosen) >= per_section:
                 break
-            _try_accept(item, allow_cluster=True)
+            _try_accept(item, allow_cluster=True, allow_prior=False)
+        # Only backfill prior-day stories if unseen candidates ran completely short
+        for item in deferred_prior:
+            if len(chosen) >= per_section:
+                break
+            _try_accept(item, allow_cluster=True, allow_prior=True)
         out[key] = chosen
     return out
 
@@ -300,7 +333,13 @@ def script_for(item: Item, max_words: int = 60, title: str = "", rank: int = 1) 
     return format_script(headline, summary, rank=rank, connector=connector)
 
 
-async def collect_section(client, key: str, limit: int = DEFAULT_PER_SECTION) -> list[Item]:
+async def collect_section(
+    client,
+    key: str,
+    limit: int = DEFAULT_PER_SECTION,
+    exclude_urls: set[str] | None = None,
+    exclude_titles: set[str] | None = None,
+) -> list[Item]:
     items: list[Item] = []
     sec = ALL_SECTIONS.get(key, {})
     provider = sec.get("provider", key)
@@ -310,7 +349,17 @@ async def collect_section(client, key: str, limit: int = DEFAULT_PER_SECTION) ->
         log.warning("%s · %s primary source failed: %s", provider, key, e)
 
     fallback = fallback_source_for(key)
-    if fallback and len(items) < limit:
+    prior_urls = {bare_url(u) for u in (exclude_urls or ()) if u}
+    prior_titles = {plain_title(t) for t in (exclude_titles or ()) if t}
+    now = datetime.now(timezone.utc)
+    fresh_count = sum(
+        1 for it in items
+        if it.title and it.url and "/player/play/" not in it.url and not _is_promo_or_stub(it)
+        and (not it.published or (now - it.published) <= MAX_AGE)
+        and bare_url(it.url) not in prior_urls
+        and plain_title(it.title) not in prior_titles
+    )
+    if fallback and fresh_count < min(limit, 8):
         try:
             extra = await fetch_source(client, fallback)
             items = items + extra
@@ -320,12 +369,19 @@ async def collect_section(client, key: str, limit: int = DEFAULT_PER_SECTION) ->
     return top_n(items, limit)
 
 
-async def collect(limit: int = DEFAULT_PER_SECTION, sections: list[str] | None = None) -> dict[str, list[Item]]:
+async def collect(
+    limit: int = DEFAULT_PER_SECTION,
+    sections: list[str] | None = None,
+    exclude_urls: set[str] | None = None,
+    exclude_titles: set[str] | None = None,
+) -> dict[str, list[Item]]:
     """Top ``limit`` stories for each section. One bad feed never sinks the rest."""
     keys = [k for k in (sections or DEFAULT_SECTIONS) if k in ALL_SECTIONS]
     async with make_client() as client:
-        results = await asyncio.gather(*(collect_section(client, k, limit) for k in keys),
-                                       return_exceptions=True)
+        results = await asyncio.gather(
+            *(collect_section(client, k, limit, exclude_urls=exclude_urls, exclude_titles=exclude_titles) for k in keys),
+            return_exceptions=True,
+        )
     out: dict[str, list[Item]] = {}
     for key, res in zip(keys, results):
         if isinstance(res, Exception):  # noqa: BLE001 — report, keep going
@@ -338,11 +394,14 @@ async def collect(limit: int = DEFAULT_PER_SECTION, sections: list[str] | None =
 
 
 async def build_pack(per_section: int = DEFAULT_PER_SECTION, sections: list[str] | None = None,
-                     edition: str | list[str] | None = None, max_words: int = 60) -> list[dict]:
+                     edition: str | list[str] | None = None, max_words: int = 60,
+                     exclude_urls: set[str] | None = None,
+                     exclude_titles: set[str] | None = None) -> list[dict]:
     """The day's story pack: every section's top stories as ready-to-voice scripts.
 
     A story carried by two feeds is told once, under the earlier section, and that section's next
-    candidate takes its place.
+    candidate takes its place. Prior-day URLs/titles passed via ``exclude_urls`` / ``exclude_titles``
+    are deprioritized so listeners hear fresh stories each morning.
     """
     if not sections and edition:
         sections = sections_for_editions(edition)
@@ -350,8 +409,13 @@ async def build_pack(per_section: int = DEFAULT_PER_SECTION, sections: list[str]
     # Ask each feed for a deep candidate pool so deduplication across sections never leaves
     # a section short of its requested count.
     candidate_limit = max(CANDIDATE_POOL, per_section * 3)
-    collected = await collect(candidate_limit, sections)
-    picked = pick_unique({k: collected.get(k, []) for k in keys}, per_section)
+    collected = await collect(candidate_limit, sections, exclude_urls=exclude_urls, exclude_titles=exclude_titles)
+    picked = pick_unique(
+        {k: collected.get(k, []) for k in keys},
+        per_section,
+        exclude_urls=exclude_urls,
+        exclude_titles=exclude_titles,
+    )
     # Only the stories that made it are read, which also saves the article fetches for the rest.
     await enrich_items([item for items in picked.values() for item in items])
     pack: list[dict] = []

@@ -287,6 +287,117 @@ def test_india_top_stories_uses_dd_news_with_fallback():
     assert "cnbc.com" in fallback_source_for("markets_us")["url"]
 
 
+def test_top_n_skips_betting_promos_and_roundup_stubs():
+    items = [
+        Item(
+            title="Use DraftKings promo code to get $150 bonus bets",
+            url="https://www.cbssports.com/betting/news/draftkings-promo/",
+            source_id=1,
+            source_name="CBS Sports",
+            section="sports_us",
+        ),
+        Item(
+            title="Morning news brief",
+            url="https://www.npr.org/2026/12/28/morning-news-brief",
+            source_id=1,
+            source_name="NPR News",
+            section="top_us",
+        ),
+        Item(
+            title="Email press briefing with Sonali Krishna, Economic Times",
+            url="https://economictimes.indiatimes.com/tech/email-press-briefing/123.cms",
+            source_id=1,
+            source_name="ET Tech",
+            section="tech_in",
+        ),
+        Item(
+            title="Real breaking story on chip exports",
+            url="https://www.cnbc.com/2026/12/28/chip-exports.html",
+            source_id=1,
+            source_name="CNBC",
+            section="markets_us",
+        ),
+    ]
+    picked = top_n(items, n=5)
+    assert [it.title for it in picked] == ["Real breaking story on chip exports"]
+
+
+def test_collect_section_triggers_fallback_when_fresh_count_is_low(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from app import topics
+
+    now = datetime.now(timezone.utc)
+    calls: list[str] = []
+
+    async def fake_fetch(client, src):
+        calls.append(src["url"])
+        if src["url"] == topics.source_for("markets_us")["url"]:
+            return [
+                Item(title=f"Fresh {i}", url=f"https://example.com/f{i}", source_id=0,
+                     source_name="CNBC", section="markets_us", published=now - timedelta(hours=2))
+                for i in range(2)
+            ] + [
+                Item(title=f"Stale {i}", url=f"https://example.com/s{i}", source_id=0,
+                     source_name="CNBC", section="markets_us", published=now - timedelta(days=5))
+                for i in range(10)
+            ]
+        return [
+            Item(title=f"Fallback {i}", url=f"https://example.com/fb{i}", source_id=0,
+                 source_name="CNBC Finance", section="markets_us", published=now - timedelta(hours=1))
+            for i in range(3)
+        ]
+
+    monkeypatch.setattr(topics, "fetch_source", fake_fetch)
+    picked = asyncio.run(topics.collect_section(None, "markets_us", limit=5))
+    assert len(calls) == 2
+    assert len(picked) == 5
+    assert all("Stale" not in it.title for it in picked)
+
+
+def test_collect_section_skips_fallback_when_primary_has_enough_fresh(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from app import topics
+
+    now = datetime.now(timezone.utc)
+    calls: list[str] = []
+
+    async def fake_fetch(client, src):
+        calls.append(src["url"])
+        return [
+            Item(title=f"Fresh {i}", url=f"https://example.com/p{i}", source_id=0,
+                 source_name="NPR", section="top_us", published=now - timedelta(hours=1))
+            for i in range(9)
+        ]
+
+    monkeypatch.setattr(topics, "fetch_source", fake_fetch)
+    picked = asyncio.run(topics.collect_section(None, "top_us", limit=20))
+    assert len(calls) == 1
+    assert len(picked) == 9
+
+
+def test_pick_unique_deprioritizes_prior_day_stories_and_backfills_only_if_short():
+    from app.topics import pick_unique
+
+    candidates = [
+        Item(title="Yesterday story A", url="https://example.com/a", source_id=0, source_name="S", section="markets"),
+        Item(title="Yesterday story B", url="https://example.com/b", source_id=0, source_name="S", section="markets"),
+        Item(title="Fresh story 1", url="https://example.com/f1", source_id=0, source_name="S", section="markets"),
+        Item(title="Fresh story 2", url="https://example.com/f2", source_id=0, source_name="S", section="markets"),
+    ]
+    res = pick_unique(
+        {"markets": candidates},
+        per_section=3,
+        exclude_urls={"https://example.com/a"},
+        exclude_titles={"yesterday story b"},
+    )
+    titles = [it.title for it in res["markets"]]
+    assert titles[:2] == ["Fresh story 1", "Fresh story 2"]
+    assert len(titles) == 3
+    assert titles[2] in {"Yesterday story A", "Yesterday story B"}
+
+
 
 
 
