@@ -1418,15 +1418,26 @@ def test_prefetch_section_turn_audio_populates_cache_and_reuses(tmp_path, monkey
 def test_mlx_voice_profiles_and_effective_pauses_adapt_by_topic(monkeypatch):
     monkeypatch.setenv("VOICE_BACKEND", "qwen3_mlx")
 
-    sober_m = podcast.voice_profile_for_turn("politics", 0, headline="Parliament debates budget", summary="")
-    markets_m = podcast.voice_profile_for_turn("markets", 0, headline="Stocks edge higher", summary="")
-    ai_k = podcast.voice_profile_for_turn("ai", 1, headline="New open model launches", summary="")
-    sports_k = podcast.voice_profile_for_turn("sports", 1, headline="Finals set for weekend", summary="")
+    sober_v = podcast.voice_profile_for_turn("politics", 0, headline="Parliament debates budget", summary="")
+    markets_v = podcast.voice_profile_for_turn("markets", 0, headline="Stocks edge higher", summary="")
+    ai_v = podcast.voice_profile_for_turn("ai", 0, headline="New open model launches", summary="")
+    sports_v = podcast.voice_profile_for_turn("sports", 0, headline="Finals set for weekend", summary="")
 
-    assert sober_m["style"] == "sober"
-    assert markets_m["style"] == ""
-    assert sober_m["pace"] < 1.0 < markets_m["pace"] < ai_k["pace"] < sports_k["pace"]
-    assert sober_m["temperature"] < markets_m["temperature"] < ai_k["temperature"] < sports_k["temperature"]
+    sober_m = podcast.voice_profile_for_turn("politics", 1, headline="Parliament debates budget", summary="")
+    markets_m = podcast.voice_profile_for_turn("markets", 1, headline="Stocks edge higher", summary="")
+    ai_m = podcast.voice_profile_for_turn("ai", 1, headline="New open model launches", summary="")
+    sports_m = podcast.voice_profile_for_turn("sports", 1, headline="Finals set for weekend", summary="")
+
+    assert sober_v["style"] == "sober"
+    assert markets_v["style"] == ""
+    assert sober_v["pace"] < markets_v["pace"] < ai_v["pace"] < sports_v["pace"]
+    assert sober_m["pace"] < markets_m["pace"] < ai_m["pace"] < sports_m["pace"]
+    # Vatzy is sped up modestly relative to his slower baseline; Mina stays at her original pace.
+    assert sober_v["pace"] == 1.08 and markets_v["pace"] == 1.10 and ai_v["pace"] == 1.12 and sports_v["pace"] == 1.14
+    assert sober_m["pace"] < 1.0 < markets_m["pace"] < ai_m["pace"] < sports_m["pace"]
+    assert markets_m["pace"] < markets_v["pace"]
+    assert sober_v["temperature"] < markets_v["temperature"] < ai_v["temperature"] < sports_v["temperature"]
+    assert sober_m["temperature"] < markets_m["temperature"] < ai_m["temperature"] < sports_m["temperature"]
 
     lead_turn = podcast.DialogueTurn(speaker=0, text="New chip plant opens this spring.", purpose="lead")
     react_turn = podcast.DialogueTurn(speaker=1, text="Wait, really?", purpose="reaction")
