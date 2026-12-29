@@ -1231,10 +1231,11 @@ _TOPIC_VOICE_PROFILES: dict[str, tuple[tuple[float, float, float, float], tuple[
 
 _QWEN_TOPIC_VOICE_PROFILES: dict[str, tuple[tuple[str, float, float, float, float], tuple[str, float, float, float, float]]] = {
     # (style, pace, temperature, top_p, repetition_penalty) for (speaker 0 / Vatzy, speaker 1 / Mina)
-    "sober": (("sober", 0.98, 0.52, 0.82, 1.32), ("sober", 0.99, 0.55, 0.84, 1.32)),
-    "analytical": (("", 1.01, 0.56, 0.84, 1.35), ("", 1.02, 0.58, 0.85, 1.35)),
-    "upbeat": (("", 1.03, 0.60, 0.86, 1.35), ("", 1.04, 0.62, 0.87, 1.35)),
-    "energetic": (("", 1.04, 0.62, 0.87, 1.35), ("", 1.05, 0.65, 0.88, 1.35)),
+    # Boost Vatzy slightly relative to his slower baseline; keep Mina at her existing pace.
+    "sober": (("sober", 1.08, 0.54, 0.83, 1.32), ("sober", 0.99, 0.55, 0.84, 1.32)),
+    "analytical": (("", 1.10, 0.58, 0.85, 1.35), ("", 1.02, 0.58, 0.85, 1.35)),
+    "upbeat": (("", 1.12, 0.62, 0.86, 1.35), ("", 1.04, 0.62, 0.87, 1.35)),
+    "energetic": (("", 1.14, 0.64, 0.87, 1.35), ("", 1.05, 0.65, 0.88, 1.35)),
 }
 
 
@@ -1284,7 +1285,7 @@ def voice_profile_for_turn(
     if _is_mlx_backend():
         style, pace, temp, top_p, rp = _QWEN_TOPIC_VOICE_PROFILES[mood][idx]
         if purpose == "reaction" and word_count <= 4 and not is_sober:
-            pace = round(min(1.06, pace + 0.02), 2)
+            pace = round(min(1.16, pace + 0.02), 2)
             temp = round(min(0.70, temp + 0.04), 2)
         elif purpose == "question" and not is_sober:
             temp = round(min(0.68, temp + 0.02), 2)
